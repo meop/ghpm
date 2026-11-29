@@ -28,8 +28,8 @@ After installing, add `~/.ghpm/bin` to your PATH, and give ghpm a GitHub token:
 ghpm auth login           # paste a fine-grained PAT; Contents: Read-only on public repos is enough
 ```
 
-ghpm uses `GH_TOKEN`, then `GITHUB_TOKEN`, then the token `ghpm auth login` keeps in `~/.ghpm/token` (readable by
-you alone). It never reads gh's login. Without a token, a command that needs one asks for it at a terminal.
+ghpm uses `GH_TOKEN`, then `GITHUB_TOKEN`, then the token `ghpm auth login` keeps in `~/.ghpm/token` (readable by you
+alone). It never reads gh's login. Without a token, a command that needs one asks for it at a terminal.
 
 ## Usage
 
@@ -73,44 +73,48 @@ ghpm doctor               # check system health
 
 ### Global flags
 
-| Flag | Description |
-|---|---|
-| `--dry-run`, `-n` | Print what would be done without executing |
-| `--yes`, `-y` | Skip confirmation prompts |
-| `--verbose`, `-v` | Also print the checks and syncs of ghpm's vendored tools, and more detail on their errors |
-| `--non-interactive` | Never prompt; for scripted use |
+| Flag                | Description                                                                               |
+| ------------------- | ----------------------------------------------------------------------------------------- |
+| `--dry-run`, `-n`   | Print what would be done without executing                                                |
+| `--yes`, `-y`       | Skip confirmation prompts                                                                 |
+| `--verbose`, `-v`   | Also print the checks and syncs of ghpm's vendored tools, and more detail on their errors |
+| `--non-interactive` | Never prompt; for scripted use                                                            |
 
 ### Per-command flags
 
-| Flag | Commands | Description |
-|---|---|---|
-| `--force`, `-f` | `add`, `sync`, `renew` | Replace a file in `~/.ghpm/bin` that ghpm did not put there |
-| `--path` | `download` | Destination directory (default: `~/.ghpm/download/`) |
-| `--all` | `tidy` | Remove all cached assets regardless of installation status |
-| `--long-names`, `-l` | `list`, `find`, `outdated` | Print names only, one per line, and nothing when there are none |
+| Flag                  | Commands                   | Description                                                                    |
+| --------------------- | -------------------------- | ------------------------------------------------------------------------------ |
+| `--force`, `-f`       | `add`, `sync`, `renew`     | Replace a file in `~/.ghpm/bin` that ghpm did not put there                    |
+| `--path`              | `download`                 | Destination directory (default: `~/.ghpm/download/`)                           |
+| `--all`               | `tidy`                     | Remove all cached assets regardless of installation status                     |
+| `--long-names`, `-l`  | `list`, `find`, `outdated` | Print names only, one per line, and nothing when there are none                |
 | `--short-names`, `-s` | `list`, `find`, `outdated` | Print names only, space-separated on one line, and nothing when there are none |
-| `--skip-hash-check` | `add`, `sync`, `download` | Skip SHA256 hash verification of downloaded assets |
+| `--skip-hash-check`   | `add`, `sync`, `download`  | Skip SHA256 hash verification of downloaded assets                             |
 
 ### Version pinning
 
-| Syntax | Meaning | Updates |
-|---|---|---|
-| `fzf` | Latest version | Yes — `ghpm sync` fetches newest release |
-| `fzf@14` | Latest 14.x | Yes — within major only |
-| `fzf@14.1` | Latest 14.1.x | Yes — within major.minor only |
-| `fzf@14.1.0` | Exact version | Never — static pin |
+| Syntax       | Meaning        | Updates                                  |
+| ------------ | -------------- | ---------------------------------------- |
+| `fzf`        | Latest version | Yes — `ghpm sync` fetches newest release |
+| `fzf@14`     | Latest 14.x    | Yes — within major only                  |
+| `fzf@14.1`   | Latest 14.1.x  | Yes — within major.minor only            |
+| `fzf@14.1.0` | Exact version  | Never — static pin                       |
 
-A pinned package keeps the constraint as its name (e.g., `fzf@14`, not `fzf@14.2.1`); `ghpm list` shows the version installed.
+A pinned package keeps the constraint as its name (e.g., `fzf@14`, not `fzf@14.2.1`); `ghpm list` shows the version
+installed.
 
 ### Portable app support
 
-ghpm finds the binaries in a release's archive on its own, and puts each on your PATH through `~/.ghpm/bin`. GitHub releases are portable apps, so nothing else needs setting up.
+ghpm finds the binaries in a release's archive on its own, and puts each on your PATH through `~/.ghpm/bin`. GitHub
+releases are portable apps, so nothing else needs setting up.
 
-You can select **multiple assets** from a single release, for builds split across assets — e.g. one whose shared libraries ship in a separate archive that must sit beside the executables. Later selections win where files collide.
+You can select **multiple assets** from a single release, for builds split across assets — e.g. one whose shared
+libraries ship in a separate archive that must sit beside the executables. Later selections win where files collide.
 
 ### Configuration
 
-`~/.ghpm/config.toml` is **not created by default** — ghpm runs fine without it. Create it to override any of these defaults:
+`~/.ghpm/config.toml` is **not created by default** — ghpm runs fine without it. Create it to override any of these
+defaults:
 
 ```toml
 cache_ttl = "5m"
@@ -128,18 +132,20 @@ pass = "green"
 warn = "yellow"
 ```
 
-| Field | Default | Description |
-|---|---|---|
-| `cache_ttl` | `"5m"` | How long cached version data stays fresh before re-fetching |
-| `color` | see above | Output colors by message type |
-| `no_color` | `false` | Disable colored output |
-| `num_parallel` | `5` | Max concurrent downloads |
-| `repo_sources` | `["github.com/meop/ghpm-config"]` | Remote sources `ghpm pull` fetches `repo.toml` files from |
-| `skip_hash_check` | `false` | Permanently skip SHA256 hash verification (same as always passing `--skip-hash-check`) |
+| Field             | Default                           | Description                                                                            |
+| ----------------- | --------------------------------- | -------------------------------------------------------------------------------------- |
+| `cache_ttl`       | `"5m"`                            | How long cached version data stays fresh before re-fetching                            |
+| `color`           | see above                         | Output colors by message type                                                          |
+| `no_color`        | `false`                           | Disable colored output                                                                 |
+| `num_parallel`    | `5`                               | Max concurrent downloads                                                               |
+| `repo_sources`    | `["github.com/meop/ghpm-config"]` | Remote sources `ghpm pull` fetches `repo.toml` files from                              |
+| `skip_hash_check` | `false`                           | Permanently skip SHA256 hash verification (same as always passing `--skip-hash-check`) |
 
 ### Repo map
 
-Package names like `fzf` are resolved to GitHub repos via `~/.ghpm/repo/`. Any `repo.toml` file anywhere in that directory tree contributes to the map — files are merged alphabetically by path, with later files taking precedence on conflicts. Invalid TOML is a fatal error. Each file is one section per package:
+Package names like `fzf` are resolved to GitHub repos via `~/.ghpm/repo/`. Any `repo.toml` file anywhere in that
+directory tree contributes to the map — files are merged alphabetically by path, with later files taking precedence on
+conflicts. Invalid TOML is a fatal error. Each file is one section per package:
 
 ```toml
 [rg]
@@ -148,43 +154,66 @@ descr = "Recursively search directories with regex, respecting gitignore."
 aliases = ["ripgrep"]
 ```
 
-`uri` is the `github.com/owner/repo` path. `descr` is optional — one sentence about the tool, shown as a column by `ghpm find` and under the header by `ghpm info`. `aliases` is optional too — other names the tool is commonly called, accepted wherever the key is: `ghpm add ripgrep` installs `rg`. The package is always installed, listed and shimmed under its key. The older flat form (`fzf = "github.com/junegunn/fzf"`) is still read, so an existing personal `repo.toml` keeps working as is.
+`uri` is the `github.com/owner/repo` path. `descr` is optional — one sentence about the tool, shown as a column by `ghpm
+find` and under the header by `ghpm info`. `aliases` is optional too — other names the tool is commonly called, accepted
+wherever the key is: `ghpm add ripgrep` installs `rg`. The package is always installed, listed and shimmed under its
+key. The older flat form (`fzf = "github.com/junegunn/fzf"`) is still read, so an existing personal `repo.toml` keeps
+working as is.
 
 ### How names are matched
 
-A command that acts takes a name whole. `add`, `remove`, `sync` and `info` accept a package's key or one of its aliases, exactly as spelled (case aside) — `rip` is not `ripgrep`, and a shorter spelling you want is another alias in your own `repo.toml`.
+A command that acts takes a name whole. `add`, `remove`, `sync` and `info` accept a package's key or one of its aliases,
+exactly as spelled (case aside) — `rip` is not `ripgrep`, and a shorter spelling you want is another alias in your own
+`repo.toml`.
 
-A command that reads takes the start of a word. `find`, `list` and `outdated` match a term against the beginning of any word, a word being whatever sits between characters that are not letters or digits: `go` finds `golangci-lint` and `go-task`, and never `cargo`. `list` and `outdated` look at installed names and their aliases; `find` also looks at each entry's `owner/repo` and `descr`. Look with `find`, then act with the name it shows.
+A command that reads takes the start of a word. `find`, `list` and `outdated` match a term against the beginning of any
+word, a word being whatever sits between characters that are not letters or digits: `go` finds `golangci-lint` and
+`go-task`, and never `cargo`. `list` and `outdated` look at installed names and their aliases; `find` also looks at each
+entry's `owner/repo` and `descr`. Look with `find`, then act with the name it shows.
 
-GitHub itself is only searched as a fallback, and held to the same two rules. For a name the registry does not have, `add` and `info` offer the GitHub repos named exactly that, whoever owns them, and you pick one: `ghpm add fzf` would offer `junegunn/fzf` and never `junegunn/fzf.vim`. For a term that found nothing, `find` offers to search GitHub, and lists the repos whose name or description has a word starting with it. So a vague term goes to `find` first; `add` will not guess from it.
+GitHub itself is only searched as a fallback, and held to the same two rules. For a name the registry does not have,
+`add` and `info` offer the GitHub repos named exactly that, whoever owns them, and you pick one: `ghpm add fzf` would
+offer `junegunn/fzf` and never `junegunn/fzf.vim`. For a term that found nothing, `find` offers to search GitHub, and
+lists the repos whose name or description has a word starting with it. So a vague term goes to `find` first; `add` will
+not guess from it.
 
-`ghpm pull` fetches `repo.toml` files from the sources in `repo_sources` and writes them into `~/.ghpm/repo/`, each only when GitHub's copy differs from the one there. You can also place your own `repo.toml` files there in any layout — `~/.ghpm/repo/` is never touched by `ghpm tidy` and is managed manually (or via `ghpm pull`).
+`ghpm pull` fetches `repo.toml` files from the sources in `repo_sources` and writes them into `~/.ghpm/repo/`, each only
+when GitHub's copy differs from the one there. You can also place your own `repo.toml` files there in any layout —
+`~/.ghpm/repo/` is never touched by `ghpm tidy` and is managed manually (or via `ghpm pull`).
 
-`ghpm pull` also moves the tool ghpm uses itself, kept under `~/.ghpm/vendor/`, to its latest release: [wedge](https://github.com/meop/wedge), whose `mallet` stamps its shims. It says what it checked and what changed. No other command looks for a newer one: each uses what is there, and only fetches one where there is none, as on a new machine. A release is checked before it is used: its archive against the release's checksums, and those checksums against their signature by the meop release key. Shims keep the wedge they were stamped with until `ghpm sync --reinstall` restamps them. `ghpm upgrade` checks ghpm's own release the same way.
+`ghpm pull` also moves the tool ghpm uses itself, kept under `~/.ghpm/vendor/`, to its latest release:
+[wedge](https://github.com/meop/wedge), whose `mallet` stamps its shims. It says what it checked and what changed. No
+other command looks for a newer one: each uses what is there, and only fetches one where there is none, as on a new
+machine. A release is checked before it is used: its archive against the release's checksums, and those checksums
+against their signature by the meop release key. Shims keep the wedge they were stamped with until `ghpm sync
+--reinstall` restamps them. `ghpm upgrade` checks ghpm's own release the same way.
 
 If a name isn't in the map, `ghpm` looks for GitHub repos of exactly that name and prompts you to pick one.
 
 ## Behavior
 
-- Each downloaded asset's SHA256 is checked against the digest GitHub reports; a mismatch fails the install (bypass with `--skip-hash-check`)
-- `sync` keeps the choices you made at install time — which binaries to add, what to name them — as long as a release offers the same binaries and fonts; if that set changes, it asks again from scratch
-- A package that fails partway is rolled back to the version you had, so re-running the command simply retries it; other packages in the same run are unaffected
-- `ghpm upgrade` replaces only the ghpm the install script put in `~/.ghpm/bin`. One installed another way (a package manager, `go install`) works the same and keeps the same `~/.ghpm`, but is upgraded by what installed it
+- Each downloaded asset's SHA256 is checked against the digest GitHub reports; a mismatch fails the install (bypass with
+  `--skip-hash-check`)
+- `sync` keeps the choices you made at install time — which binaries to add, what to name them — as long as a release
+  offers the same binaries and fonts; if that set changes, it asks again from scratch
+- A package that fails partway is rolled back to the version you had, so re-running the command simply retries it; other
+  packages in the same run are unaffected
+- `ghpm upgrade` replaces only the ghpm the install script put in `~/.ghpm/bin`. One installed another way (a package
+  manager, `go install`) works the same and keeps the same `~/.ghpm`, but is upgraded by what installed it
 
 ## Where packages live
 
 A package is unpacked to `~/.ghpm/extract/<name>/<version>`, and its shims in `~/.ghpm/bin` run it through
-`~/.ghpm/extract/<name>/version`, a file naming that version. An update unpacks the new version beside the old,
-rewrites that file, and only then removes the old version, so the shims stay the same files from one version to the
-next, and a program still running from the old version (the shell you ran `ghpm sync` in, say) keeps running. A
-version a running program was started from is kept, on every platform, and `ghpm tidy` removes it once nothing runs
-from it: a server outlives the update that replaced it, and macOS's firewall drops connections to a program whose
-binary is gone.
+`~/.ghpm/extract/<name>/version`, a file naming that version. An update unpacks the new version beside the old, rewrites
+that file, and only then removes the old version, so the shims stay the same files from one version to the next, and a
+program still running from the old version (the shell you ran `ghpm sync` in, say) keeps running. A version a running
+program was started from is kept, on every platform, and `ghpm tidy` removes it once nothing runs from it: a server
+outlives the update that replaced it, and macOS's firewall drops connections to a program whose binary is gone.
 
 ## Verifying releases
 
-Release archives contain `LICENSE`. Verify the signed checksum manifest
-with the public release key before checking downloaded artifacts:
+Release archives contain `LICENSE`. Verify the signed checksum manifest with the public release key before checking
+downloaded artifacts:
 
 ```sh
 gpg --verify SHA256SUMS.sig SHA256SUMS
