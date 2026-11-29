@@ -2,6 +2,7 @@ package gh
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/fakegh"
 	"github.com/meop/ghpm/internal/ghapi"
+	"github.com/meop/ghpm/internal/provider"
 	"github.com/meop/golie/ui"
 )
 
@@ -51,34 +53,27 @@ func fakeReleases(t *testing.T, tags ...string) *fakegh.Server {
 	return s
 }
 
-func TestSplitSource(t *testing.T) {
+// src is the source of the repo the fake GitHub's releases are on
+const src = "github.com/owner/repo"
+
+func TestParseSource(t *testing.T) {
 	cases := []struct {
 		source  string
-		owner   string
-		repo    string
+		want    repoRef
 		wantErr bool
 	}{
-		{"github.com/junegunn/fzf", "junegunn", "fzf", false},
-		{"github.com/cli/cli", "cli", "cli", false},
-		{"ghe.example.com/myorg/mytool", "myorg", "mytool", false},
-		{"github.com/", "", "", true},
-		{"notgithub", "", "", true},
-		{"github.com/onlyone", "", "", true},
+		{"github.com/junegunn/fzf", repoRef{"github.com", "junegunn", "fzf"}, false},
+		{"ghe.example.com/myorg/mytool", repoRef{"ghe.example.com", "myorg", "mytool"}, false},
+		{"github.com/vercel/next.js", repoRef{"github.com", "vercel", "next.js"}, false},
+		{"github.com/", repoRef{}, true},
+		{"notgithub", repoRef{}, true},
+		{"github.com/onlyone", repoRef{}, true},
+		{"github.com/a/b/c", repoRef{}, true},
 	}
 	for _, c := range cases {
-		owner, repo, err := SplitSource(c.source)
-		if c.wantErr {
-			if err == nil {
-				t.Errorf("SplitSource(%q) expected error", c.source)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("SplitSource(%q) unexpected error: %v", c.source, err)
-			continue
-		}
-		if owner != c.owner || repo != c.repo {
-			t.Errorf("SplitSource(%q) = (%q, %q), want (%q, %q)", c.source, owner, repo, c.owner, c.repo)
+		got, err := parseSource(c.source)
+		if c.wantErr != (err != nil) || got != c.want {
+			t.Errorf("parseSource(%q) = %+v, %v; want %+v, error %v", c.source, got, err, c.want, c.wantErr)
 		}
 	}
 }
@@ -91,7 +86,7 @@ func TestAuthFailure_AsksOnceForANewTokenWhenInteractive(t *testing.T) {
 	ui.SetInput(strings.NewReader(fakegh.Token + "\n"))
 	t.Cleanup(func() { ui.SetNonInteractive(false) })
 
-	rel, err := GetLatestRelease(context.Background(), "owner", "repo")
+	rel, err := GetLatestRelease(context.Background(), src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +109,7 @@ func TestAuthFailure_NoRetryWhenNotInteractive(t *testing.T) {
 	ui.SetNonInteractive(true)
 	t.Cleanup(func() { ui.SetNonInteractive(false) })
 
-	_, err := GetLatestRelease(context.Background(), "owner", "repo")
+	_, err := GetLatestRelease(context.Background(), src)
 	if err == nil || !strings.Contains(err.Error(), "ghpm auth login") {
 		t.Fatalf("expected the auth error, saying how to log in: %v", err)
 	}
@@ -127,7 +122,7 @@ func TestGetLatestRelease(t *testing.T) {
 	s := fakeAPI(t)
 	s.AddRelease("owner/repo", fakegh.Release{Tag: "v1.2.3", Assets: []fakegh.Asset{{Name: "tool-linux-amd64.tar.gz", Body: []byte("1234"), Digest: "sha256:ab"}}})
 
-	rel, err := GetLatestRelease(context.Background(), "owner", "repo")
+	rel, err := GetLatestRelease(context.Background(), src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +147,7 @@ func TestGetLatestRelease_PrefersNormalVSemverStream(t *testing.T) {
 	}
 	s.Latest["any/repo"] = "dua-core-v3.3.0"
 
-	rel, err := GetLatestRelease(context.Background(), "any", "repo")
+	rel, err := GetLatestRelease(context.Background(), "github.com/any/repo")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +169,7 @@ func TestGetReleaseByTag_AVersionFindsItsTagUnderAnyPrefix(t *testing.T) {
 		{"1.8.1", "jq-1.8.1"},
 	} {
 		fakeReleases(t, "other-9.9.9", tc.tag)
-		rel, err := GetReleaseByTag(context.Background(), "owner", "repo", tc.ver)
+		rel, err := GetReleaseByTag(context.Background(), src, tc.ver)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.ver, err)
 		}
@@ -187,7 +182,7 @@ func TestGetReleaseByTag_AVersionFindsItsTagUnderAnyPrefix(t *testing.T) {
 // a real tag is fetched as given, with no list
 func TestGetReleaseByTag_ATagIsUsedAsGiven(t *testing.T) {
 	s := fakeReleases(t, "rust-v0.167.0")
-	rel, err := GetReleaseByTag(context.Background(), "owner", "repo", "rust-v0.167.0")
+	rel, err := GetReleaseByTag(context.Background(), src, "rust-v0.167.0")
 	if err != nil || rel.TagName != "rust-v0.167.0" {
 		t.Fatalf("got %v, %v", rel.TagName, err)
 	}
@@ -202,7 +197,7 @@ func TestGetReleaseByTag_ATagIsUsedAsGiven(t *testing.T) {
 // silent empty release) when no candidate tag resolves.
 func TestGetReleaseByTag_AllAttemptsFail(t *testing.T) {
 	fakeReleases(t, "v1.0.0")
-	if _, err := GetReleaseByTag(context.Background(), "owner", "repo", "1.2.3"); err == nil {
+	if _, err := GetReleaseByTag(context.Background(), src, "1.2.3"); err == nil {
 		t.Fatal("expected error")
 	}
 }
@@ -216,7 +211,7 @@ func TestFindLatestMatching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rel, err := FindLatestMatching(context.Background(), "owner", "repo", c)
+	rel, err := FindLatestMatching(context.Background(), src, c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +226,7 @@ func TestFindLatestMatching_SkipsAPrereleaseNameGitHubDoesNotFlag(t *testing.T) 
 		s.AddRelease("owner/repo", fakegh.Release{Tag: tag})
 	}
 	c, _ := config.ParseConstraint("1")
-	rel, err := FindLatestMatching(context.Background(), "owner", "repo", c)
+	rel, err := FindLatestMatching(context.Background(), src, c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +241,7 @@ func TestFindLatestMatching_NoMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := FindLatestMatching(context.Background(), "owner", "repo", c); err == nil {
+	if _, err := FindLatestMatching(context.Background(), src, c); err == nil {
 		t.Fatal("expected no-match error")
 	}
 }
@@ -257,7 +252,7 @@ func TestFindLatestMatching_NoMatch(t *testing.T) {
 func TestGetLatestRelease_RejectsUnsafeAssetName(t *testing.T) {
 	s := fakeAPI(t)
 	s.AddRelease("owner/repo", fakegh.Release{Tag: "v1.2.3", Assets: []fakegh.Asset{{Name: "../evil"}}})
-	if _, err := GetLatestRelease(context.Background(), "owner", "repo"); err == nil {
+	if _, err := GetLatestRelease(context.Background(), src); err == nil {
 		t.Fatal("expected error for unsafe asset name")
 	}
 }
@@ -270,7 +265,7 @@ func TestListReleases_Pages(t *testing.T) {
 	}
 	fakeReleases(t, tags...)
 
-	releases, err := ListReleases(context.Background(), "owner", "repo")
+	releases, err := ListReleases(context.Background(), src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +282,7 @@ func TestDownloadAsset(t *testing.T) {
 		{Name: "SHA256SUMS", Body: []byte("sums")},
 	}})
 	dest := t.TempDir()
-	if err := DownloadAsset(context.Background(), "owner", "repo", "v1.0.0", "tool-*-amd64.tar.gz", dest); err != nil {
+	if err := DownloadAsset(context.Background(), src, "v1.0.0", "tool-*-amd64.tar.gz", dest); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(dest, "tool-linux-amd64.tar.gz"))
@@ -297,7 +292,7 @@ func TestDownloadAsset(t *testing.T) {
 	if entries, _ := os.ReadDir(dest); len(entries) != 1 {
 		t.Errorf("only the matching asset is written, and nothing beside it: %v", entries)
 	}
-	if err := DownloadAsset(context.Background(), "owner", "repo", "v1.0.0", "nothing-*", dest); err == nil {
+	if err := DownloadAsset(context.Background(), src, "v1.0.0", "nothing-*", dest); err == nil {
 		t.Error("a pattern no asset matches is an error")
 	}
 }
@@ -305,8 +300,8 @@ func TestDownloadAsset(t *testing.T) {
 func TestRateLimitDetection(t *testing.T) {
 	s := fakeReleases(t, "v1.0.0")
 	s.Fail = func(*http.Request) (int, string) { return 403, `{"message":"API rate limit exceeded for user"}` }
-	_, err := GetLatestRelease(context.Background(), "owner", "repo")
-	if !IsRateLimited(err) {
+	_, err := GetLatestRelease(context.Background(), src)
+	if !provider.IsRateLimited(err) {
 		t.Errorf("expected rate limited error, got: %v", err)
 	}
 }
@@ -314,8 +309,8 @@ func TestRateLimitDetection(t *testing.T) {
 func TestNormalErrorIsNotARateLimit(t *testing.T) {
 	s := fakeReleases(t, "v1.0.0")
 	s.Fail = func(*http.Request) (int, string) { return 502, "bad gateway" }
-	_, err := GetLatestRelease(context.Background(), "owner", "repo")
-	if err == nil || IsRateLimited(err) {
+	_, err := GetLatestRelease(context.Background(), src)
+	if err == nil || provider.IsRateLimited(err) {
 		t.Errorf("expected a plain error, got: %v", err)
 	}
 }
@@ -374,8 +369,8 @@ func TestValidAssetName(t *testing.T) {
 		{"/etc/passwd", false},
 	}
 	for _, c := range cases {
-		if got := validAssetName(c.name); got != c.want {
-			t.Errorf("validAssetName(%q) = %v, want %v", c.name, got, c.want)
+		if got := provider.ValidAssetName(c.name); got != c.want {
+			t.Errorf("provider.ValidAssetName(%q) = %v, want %v", c.name, got, c.want)
 		}
 	}
 }
@@ -396,15 +391,68 @@ func TestIsRateLimited(t *testing.T) {
 	}
 	for _, c := range cases {
 		err := fmt.Errorf("gh: %s", c.input)
-		got := IsRateLimited(err)
+		got := provider.IsRateLimited(err)
 		if got != c.want {
-			t.Errorf("IsRateLimited(%q) = %v, want %v", c.input, got, c.want)
+			t.Errorf("provider.IsRateLimited(%q) = %v, want %v", c.input, got, c.want)
 		}
 	}
 }
 
 func TestIsRateLimited_NilError(t *testing.T) {
-	if IsRateLimited(nil) {
-		t.Error("IsRateLimited(nil) should be false")
+	if provider.IsRateLimited(nil) {
+		t.Error("provider.IsRateLimited(nil) should be false")
+	}
+}
+
+// a GitHub Enterprise host is asked at its own API, and anonymously: ghpm's
+// token is github.com's, and goes nowhere else
+func TestEnterpriseHost_IsAskedAnonymously(t *testing.T) {
+	s := fakeAPI(t)
+	ghe := s.Host("ghe.example.com")
+	ghe.AddRelease("org/tool", fakegh.Release{Tag: "v1.0.0"})
+	ghe.AddRelease("org/tool", fakegh.Release{Tag: "v2.0.0", Assets: []fakegh.Asset{{Name: "tool-linux-amd64.tar.gz", Body: []byte("bin")}}})
+	const source = "ghe.example.com/org/tool"
+	ctx := context.Background()
+
+	rel, err := GetLatestRelease(ctx, source)
+	if err != nil || rel.TagName != "v2.0.0" || len(rel.Assets) != 1 {
+		t.Fatalf("latest: %+v, %v", rel, err)
+	}
+	if rel, err := GetReleaseByTag(ctx, source, "v1.0.0"); err != nil || rel.TagName != "v1.0.0" {
+		t.Errorf("by tag: %+v, %v", rel, err)
+	}
+	if rels, err := ListReleases(ctx, source); err != nil || len(rels) != 2 {
+		t.Errorf("list: %v, %v", rels, err)
+	}
+	dest := t.TempDir()
+	if err := DownloadAsset(ctx, source, "v2.0.0", "tool-*", dest); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dest, "tool-linux-amd64.tar.gz")); err != nil || string(got) != "bin" {
+		t.Errorf("download: %q, %v", got, err)
+	}
+	if len(ghe.Auth) != 0 {
+		t.Errorf("a token was sent to the Enterprise host: %v", ghe.Auth)
+	}
+	if n := len(s.Calls()); n != 0 {
+		t.Errorf("github.com was asked about an Enterprise host's project: %v", s.Calls())
+	}
+}
+
+func TestEnterpriseHost_AbsentIsNotFound(t *testing.T) {
+	s := fakeAPI(t)
+	s.Host("ghe.example.com")
+	_, err := GetLatestRelease(context.Background(), "ghe.example.com/org/nothing")
+	if !errors.Is(err, provider.ErrNotFound) || !provider.Absent(err) {
+		t.Errorf("a project that is not there is absent: %v", err)
+	}
+}
+
+func TestFindLatestMatching_NoMatchIsAbsent(t *testing.T) {
+	fakeReleases(t, "v1.0.0")
+	c, _ := config.ParseConstraint("9")
+	_, err := FindLatestMatching(context.Background(), src, c)
+	if !errors.Is(err, provider.ErrNoMatch) {
+		t.Errorf("a pin no release matches is ErrNoMatch: %v", err)
 	}
 }

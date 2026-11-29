@@ -1,7 +1,9 @@
 // Package fakegh is a GitHub API a test stands up in place of the real one:
-// releases and their assets, repo contents, repository search and GraphQL,
-// answered from what the test puts in it. New points ghpm's API client at it
-// for the rest of the test, with a token it takes.
+// releases and their assets, repo contents and GraphQL, answered from what the
+// test puts in it. New points ghpm's API client at it for the rest of the test,
+// with a token it takes. Host gives a GitHub Enterprise host on the same
+// server, which takes no token at all, as ghpm sends none to a host other than
+// github.com. Probe stands in for the hosts a provider probe asks.
 package fakegh
 
 import (
@@ -38,11 +40,6 @@ type Release struct {
 	Assets     []Asset
 }
 
-// Hit is one answer repository search gives.
-type Hit struct {
-	FullName, Description string
-}
-
 // Server is the fake. Its fields may be set before and between requests.
 type Server struct {
 	*httptest.Server
@@ -54,8 +51,6 @@ type Server struct {
 	Latest map[string]string
 	// Files are each repo's files at its root, by name.
 	Files map[string]map[string][]byte
-	// Search answers a repository search for q ("<term> in:<fields>").
-	Search func(q string) []Hit
 	// GraphQL answers a POST to /graphql with a status and a body.
 	GraphQL func(query string) (int, string)
 	// Fail, when set, answers any request it returns a status above zero for,
@@ -64,6 +59,13 @@ type Server struct {
 	calls []string
 	ids   map[int64]Asset
 	idOf  map[string]int64
+
+	// host is "" for github.com and a name for a GitHub Enterprise host
+	host  string
+	hosts map[string]*Server
+	// Auth is every Authorization header an Enterprise host was sent: ghpm's
+	// token must never be one of them.
+	Auth []string
 }
 
 // New starts a fake GitHub for this test, and points ghpm at it with its
@@ -73,13 +75,35 @@ func New(t *testing.T) *Server {
 	s := &Server{Releases: map[string][]Release{}, Latest: map[string]string{}, Files: map[string]map[string][]byte{}, ids: map[int64]Asset{}, idOf: map[string]int64{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.Close)
-	base, host := ghapi.BaseURL, ghapi.APIHost
+	base, host, apiBase := ghapi.BaseURL, ghapi.APIHost, ghapi.APIBase
 	ghapi.BaseURL = s.URL + "/"
 	ghapi.APIHost = "127.0.0.1"
-	t.Cleanup(func() { ghapi.BaseURL, ghapi.APIHost = base, host })
+	ghapi.APIBase = func(h string) string {
+		if h == ghapi.Host {
+			return apiBase(h)
+		}
+		return s.URL + "/h/" + h + "/"
+	}
+	t.Cleanup(func() { ghapi.BaseURL, ghapi.APIHost, ghapi.APIBase = base, host, apiBase })
 	t.Setenv("GH_TOKEN", Token)
 	t.Setenv("GITHUB_TOKEN", "")
 	return s
+}
+
+// Host is the GitHub Enterprise host with this name, served from the same
+// server and kept apart: its own releases, calls and failures.
+func (s *Server) Host(name string) *Server {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if h, ok := s.hosts[name]; ok {
+		return h
+	}
+	h := &Server{Server: s.Server, host: name, Releases: map[string][]Release{}, Latest: map[string]string{}, Files: map[string]map[string][]byte{}, ids: map[int64]Asset{}, idOf: map[string]int64{}}
+	if s.hosts == nil {
+		s.hosts = map[string]*Server{}
+	}
+	s.hosts[name] = h
+	return h
 }
 
 // Calls are the requests made so far, as "METHOD /path".
@@ -105,6 +129,19 @@ func BlobSHA(data []byte) string {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/h/"); ok {
+		name, path, _ := strings.Cut(rest, "/")
+		s.mu.Lock()
+		h := s.hosts[name]
+		s.mu.Unlock()
+		if h == nil {
+			notFound(w)
+			return
+		}
+		r.URL.Path = "/" + path
+		h.serve(w, r)
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, r.Method+" "+r.URL.Path)
@@ -115,7 +152,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if r.Header.Get("Authorization") != "token "+Token {
+	if s.host != "" {
+		// an Enterprise host takes no token: any that comes is one sent where it should not be
+		if auth := r.Header.Get("Authorization"); auth != "" {
+			s.Auth = append(s.Auth, auth)
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "a token was sent to " + s.host})
+			return
+		}
+	} else if r.Header.Get("Authorization") != "token "+Token {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "Bad credentials"})
 		return
 	}
@@ -133,16 +177,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, out)
 	case r.URL.Path == "/user":
 		writeJSON(w, http.StatusOK, map[string]string{"login": "tester"})
-	case r.URL.Path == "/search/repositories":
-		var hits []Hit
-		if s.Search != nil {
-			hits = s.Search(r.URL.Query().Get("q"))
-		}
-		items := make([]map[string]string, len(hits))
-		for i, h := range hits {
-			items[i] = map[string]string{"full_name": h.FullName, "description": h.Description}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": items})
 	case len(parts) >= 4 && parts[0] == "repos" && parts[3] == "contents":
 		s.serveContents(w, r, parts[1]+"/"+parts[2], parts[4:])
 	case len(parts) >= 4 && parts[0] == "repos" && parts[3] == "releases":

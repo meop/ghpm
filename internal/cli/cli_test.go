@@ -6,48 +6,6 @@ import (
 	"github.com/meop/ghpm/internal/asset"
 )
 
-func TestParseSourceArg(t *testing.T) {
-	cases := []struct {
-		input      string
-		wantSource string
-		wantRepo   string
-		wantErr    bool
-	}{
-		// plain names — not a source form
-		{"fzf", "", "", false},
-		{"ripgrep", "", "", false},
-		// org/repo shorthand → github.com implied (no dot in first segment)
-		{"junegunn/fzf", "github.com/junegunn/fzf", "fzf", false},
-		{"cli/cli", "github.com/cli/cli", "cli", false},
-		// full github.com/org/repo
-		{"github.com/junegunn/fzf", "github.com/junegunn/fzf", "fzf", false},
-		{"github.com/cli/cli", "github.com/cli/cli", "cli", false},
-		// non-GitHub host (dot in first segment → host is explicit)
-		{"ghe.example.com/myorg/mytool", "ghe.example.com/myorg/mytool", "mytool", false},
-		{"someotherdomain.something.githubv2.com/org/repo", "someotherdomain.something.githubv2.com/org/repo", "repo", false},
-		// invalid
-		{"github.com/onlyone", "", "", true},
-		{"noowner/", "", "", true},
-		{"/noleadingslash", "", "", true},
-	}
-	for _, c := range cases {
-		src, repo, err := parseSourceArg(c.input)
-		if c.wantErr {
-			if err == nil {
-				t.Errorf("parseSourceArg(%q) expected error", c.input)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("parseSourceArg(%q) unexpected error: %v", c.input, err)
-			continue
-		}
-		if src != c.wantSource || repo != c.wantRepo {
-			t.Errorf("parseSourceArg(%q) = (%q, %q), want (%q, %q)", c.input, src, repo, c.wantSource, c.wantRepo)
-		}
-	}
-}
-
 func TestBinShimName(t *testing.T) {
 	cases := []struct {
 		key     string

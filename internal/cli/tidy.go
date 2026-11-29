@@ -69,6 +69,7 @@ func runTidy(cmd *cobra.Command, args []string) error {
 		cleanOrphanedFonts(cfg, manifest, releaseDir),
 		cleanOrphanedExtracts(cfg, manifest),
 		cleanOrphanedReleases(cfg, releaseDir, manifest),
+		cleanOrphanedHosts(cfg, manifest),
 		cleanStaleHTTPCache(cfg),
 	}
 	if !slices.Contains(tidied, true) {
@@ -226,7 +227,7 @@ func cleanOrphanedFonts(cfg *config.Settings, manifest *config.Manifest, release
 		manifest.Extracts[it.manifestKey] = entry
 		if len(entry.AllBins()) == 0 && len(entry.AllFonts()) == 0 {
 			baseName, _, _ := config.ParseVersionSuffix(it.manifestKey)
-			if src, ok := manifest.Repos[baseName]; ok {
+			if src, ok := manifest.Sources[baseName]; ok {
 				pruneDownloadVersion(releaseDir, src, entry.Version)
 			}
 			manifest.RemoveExtract(it.manifestKey)
@@ -374,6 +375,35 @@ func cleanOrphanedReleases(cfg *config.Settings, releaseDir string, manifest *co
 	if removed > 0 {
 		printPass(cfg, "removed %d orphaned download(s)", removed)
 	}
+	return true
+}
+
+// cleanOrphanedHosts drops the manifest's host entries that no installed source
+// is on any more: a host's provider is only kept for installs that need it.
+// Which they are is golie's (tidy.FindOrphanHosts, tidy.PruneOrphanHosts).
+func cleanOrphanedHosts(cfg *config.Settings, manifest *config.Manifest) bool {
+	hosts := tidy.FindOrphanHosts(manifest)
+	if len(hosts) == 0 {
+		return false
+	}
+	rows := make([][]string, len(hosts))
+	for i, h := range hosts {
+		rows[i] = []string{h, manifest.Hosts[h].Provider}
+	}
+	printTable([]string{"host", "provider"}, rows, nil)
+
+	if dryRun {
+		return dryRunBail()
+	}
+
+	if !promptConfirm(fmt.Sprintf("remove %d unused host(s)", len(hosts))) {
+		return true
+	}
+	tidy.PruneOrphanHosts(manifest)
+	if err := saveManifest(cfg, manifest); err != nil {
+		return true
+	}
+	printPass(cfg, "removed %d unused host(s)", len(hosts))
 	return true
 }
 

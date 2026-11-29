@@ -10,7 +10,7 @@ import (
 
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/faketool"
-	"github.com/meop/ghpm/internal/gh"
+	"github.com/meop/ghpm/internal/provider"
 	"github.com/meop/ghpm/internal/store"
 )
 
@@ -26,7 +26,7 @@ func fakeMallet(t *testing.T) {
 	faketool.Write(t, filepath.Join(shimDir, exeName("mallet")), `echo "$@" >> "$(dirname "$0")/mallet-args.txt"`)
 }
 
-func names(assets []gh.Asset) []string {
+func names(assets []provider.Asset) []string {
 	out := make([]string, len(assets))
 	for i, a := range assets {
 		out[i] = a.Name
@@ -37,7 +37,7 @@ func names(assets []gh.Asset) []string {
 func TestResolvePriorAssets_CleanCarryOver(t *testing.T) {
 	// Both stored assets resolve to a unique, distinct asset in the bumped
 	// release, so the selection carries over with no prompt.
-	newAssets := []gh.Asset{
+	newAssets := []provider.Asset{
 		{Name: "foo-2.0-linux.tar.gz", Size: 100},
 		{Name: "bar-2.0-linux.tar.gz", Size: 100},
 		{Name: "foo-2.0-darwin.tar.gz", Size: 100},
@@ -60,7 +60,7 @@ func TestResolvePriorAssets_CleanCarryOver(t *testing.T) {
 // never matched, and fell back to a full asset reprompt on every run even
 // though nothing the user picked had actually changed.
 func TestResolvePriorAssets_BuildNumberBump_CleanCarryOver(t *testing.T) {
-	newAssets := []gh.Asset{
+	newAssets := []provider.Asset{
 		{Name: "llama-b2345-bin-ubuntu-x64.zip", Size: 100},
 		{Name: "llama-b2345-bin-macos-arm64.zip", Size: 100},
 	}
@@ -80,7 +80,7 @@ func TestResolvePriorAssets_AmbiguousSplit_NotClean(t *testing.T) {
 	// (the cuda-version case: one is a byte-identical carryover, the other a
 	// valid bump to the release's own version 12.4), so resolution is
 	// ambiguous and the whole package must fall back to a fresh prompt.
-	newAssets := []gh.Asset{
+	newAssets := []provider.Asset{
 		{Name: "tool-cuda-12.4.tar.gz", Size: 100},
 		{Name: "tool-cuda-13.3.tar.gz", Size: 100},
 	}
@@ -93,7 +93,7 @@ func TestResolvePriorAssets_AmbiguousSplit_NotClean(t *testing.T) {
 func TestResolvePriorAssets_Collision_NotClean(t *testing.T) {
 	// Two stored assets collapse onto the same new asset, so the count can't be
 	// preserved — not clean.
-	newAssets := []gh.Asset{
+	newAssets := []provider.Asset{
 		{Name: "foo-2.0-linux.tar.gz", Size: 100},
 	}
 	old := []string{"foo-1.0-linux.tar.gz", "foo-1.0-linux.tar.gz"}
@@ -105,7 +105,7 @@ func TestResolvePriorAssets_Collision_NotClean(t *testing.T) {
 func TestResolvePriorAssets_Missing_NotClean(t *testing.T) {
 	// The stored asset no longer exists in the release; hint-only resolution
 	// reports not-clean rather than guessing a platform asset.
-	newAssets := []gh.Asset{
+	newAssets := []provider.Asset{
 		{Name: "other-2.0-linux.tar.gz", Size: 100},
 	}
 	old := []string{"foo-1.0-linux.tar.gz"}
@@ -120,7 +120,7 @@ func TestResolvePriorAssets_Missing_NotClean(t *testing.T) {
 // asset that wasn't updated to match its own release tag). That must not be
 // silently accepted as a carryover.
 func TestResolvePriorAssets_VersionMismatch_NotClean(t *testing.T) {
-	newAssets := []gh.Asset{
+	newAssets := []provider.Asset{
 		{Name: "bun-v2.3.4.6-bun.tar.gz", Size: 100},
 	}
 	old := []string{"bun-v1.2.3.4-bun.tar.gz"}

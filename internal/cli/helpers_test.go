@@ -18,7 +18,7 @@ import (
 
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/fakegh"
-	"github.com/meop/ghpm/internal/gh"
+	"github.com/meop/ghpm/internal/provider"
 	"github.com/meop/ghpm/internal/store"
 	"github.com/meop/golie/ui"
 )
@@ -174,7 +174,7 @@ func TestInitCommand_WithManifest(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
 	writeManifest(t, &config.Manifest{
-		Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0"}},
 	})
 
@@ -454,7 +454,7 @@ func TestExtractOverlay_StagesInTheKeysDirWithNoVersionInTheBinPath(t *testing.T
 	writeTarGzFiles(t, filepath.Join(cache, "tool-1.2.0-linux.tar.gz"), map[string]string{
 		"tool-1.2.0-linux/" + exeName("tool"): binaryBody(),
 	})
-	ex, err := extractOverlay(store.NewLocalDirs(), "tool", "1.2.0", cache, "tool", []gh.Asset{{Name: "tool-1.2.0-linux.tar.gz"}})
+	ex, err := extractOverlay(store.NewLocalDirs(), "tool", "1.2.0", cache, "tool", []provider.Asset{{Name: "tool-1.2.0-linux.tar.gz"}})
 	if err != nil {
 		t.Fatal(err)
 	}

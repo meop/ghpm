@@ -39,7 +39,7 @@ require (
 	github.com/cli/go-gh/v2 v2.17.0
 	github.com/fatih/color v1.19.0
 	github.com/klauspost/compress v1.19.2
-	github.com/meop/golie v0.12.1
+	github.com/meop/golie v0.13.0
 	github.com/spf13/cobra v1.10.2
 	github.com/ulikunitz/xz v0.5.15
 	golang.org/x/sys v0.49.0

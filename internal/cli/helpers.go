@@ -17,7 +17,10 @@ import (
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/gh"
 	"github.com/meop/ghpm/internal/ghapi"
+	"github.com/meop/ghpm/internal/gitlab"
 	"github.com/meop/ghpm/internal/parallel"
+	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/ghpm/internal/resolve"
 	"github.com/meop/ghpm/internal/store"
 	"github.com/meop/golie/ui"
 )
@@ -108,7 +111,11 @@ type cmdInit struct {
 	manifest *config.Manifest
 	repos    map[string]config.RepoEntry
 	unlock   func()
-	gh       gh.Client
+	// client is the release host client, routing each source to its provider;
+	// hosts is its answer to which provider a host speaks
+	client   provider.Provider
+	hosts    *provider.Hosts
+	resolver *resolve.Resolver
 	dirs     store.Dirs
 }
 
@@ -176,7 +183,6 @@ func initCommand(ctx context.Context, opts cmdOptions) (*cmdInit, error) {
 			printFail(cfg, "%v", err)
 			return nil, ci.fail()
 		}
-		ci.gh = gh.NewCLI()
 	}
 
 	if opts.Shim {
@@ -193,6 +199,25 @@ func initCommand(ctx context.Context, opts cmdOptions) (*cmdInit, error) {
 			return nil, ci.fail()
 		}
 		ci.repos = repos
+	}
+
+	if opts.GH {
+		regHosts, err := config.RegistryHosts()
+		if err != nil {
+			printFail(cfg, "could not load registry hosts: %v", err)
+			return nil, ci.fail()
+		}
+		ci.hosts = &provider.Hosts{Registry: regHosts, Manifest: ci.manifest}
+		router := provider.NewRouter(ci.hosts, map[string]provider.Provider{
+			provider.GitHub: gh.New(),
+			provider.GitLab: gitlab.New(),
+		})
+		ci.client = router
+		manifest := ci.manifest
+		if manifest == nil {
+			manifest = &config.Manifest{}
+		}
+		ci.resolver = &resolve.Resolver{Router: router, Manifest: manifest, Registry: ci.repos, Workers: cfg.NumParallel}
 	}
 
 	return ci, nil
@@ -458,9 +483,9 @@ func declinedKeys(discovered []string, selected map[string]string) []string {
 // each package getting its own nested pool.
 type assetDownload struct {
 	pkgIdx                int
-	owner, repo, tagName  string
+	source, tagName       string
 	cacheDir, displayName string
-	asset                 gh.Asset
+	asset                 provider.Asset
 }
 
 // downloadAsset prints the one "starting a fetch" line and performs the
@@ -468,9 +493,9 @@ type assetDownload struct {
 // DownloadAsset call site (this file's downloadAllAssets, download.go,
 // upgrade.go) so the message can't drift out of sync between them or end up
 // duplicated across two independently-maintained copies.
-func downloadAsset(ctx context.Context, ghClient gh.Client, owner, repo, tagName, assetName, dest, displayName string) error {
+func downloadAsset(ctx context.Context, client provider.Provider, source, tagName, assetName, dest, displayName string) error {
 	print("%s: asset fetching [%s]...", displayName, assetName)
-	return ghClient.DownloadAsset(ctx, owner, repo, tagName, assetName, dest)
+	return client.DownloadAsset(ctx, source, tagName, assetName, dest)
 }
 
 // downloadAllAssets downloads every not-yet-cached asset across all given
@@ -487,7 +512,7 @@ func downloadAsset(ctx context.Context, ghClient gh.Client, owner, repo, tagName
 // what's requested is already cached (the common case). The downloads are part
 // of the work they serve, so the lines that follow them run tight; a step that
 // does start after them asks for its own blank.
-func downloadAllAssets(ctx context.Context, ghClient gh.Client, downloads []assetDownload, numParallel int) map[int]error {
+func downloadAllAssets(ctx context.Context, client provider.Provider, downloads []assetDownload, numParallel int) map[int]error {
 	tasks := make([]parallel.Task[int], 0, len(downloads))
 	for _, d := range downloads {
 		if _, err := os.Stat(filepath.Join(d.cacheDir, d.asset.Name)); !os.IsNotExist(err) {
@@ -496,7 +521,7 @@ func downloadAllAssets(ctx context.Context, ghClient gh.Client, downloads []asse
 		tasks = append(tasks, parallel.Task[int]{
 			Name: d.displayName + "/" + d.asset.Name,
 			Run: func() (int, error) {
-				return d.pkgIdx, downloadAsset(ctx, ghClient, d.owner, d.repo, d.tagName, d.asset.Name, d.cacheDir, d.displayName)
+				return d.pkgIdx, downloadAsset(ctx, client, d.source, d.tagName, d.asset.Name, d.cacheDir, d.displayName)
 			},
 		})
 	}
@@ -515,7 +540,7 @@ func downloadAllAssets(ctx context.Context, ghClient gh.Client, downloads []asse
 // in order ("last wins"), each without the one dir an archive may wrap itself
 // in, and discovers bins and fonts across the result. The caller places it at
 // versionDir and points pkgDir, the version file, at it.
-func extractOverlay(dirs store.Dirs, extractKey, version, cacheDir, displayName string, chosens []gh.Asset) (extractResult, error) {
+func extractOverlay(dirs store.Dirs, extractKey, version, cacheDir, displayName string, chosens []provider.Asset) (extractResult, error) {
 	pkgDir, err := dirs.VersionFile(extractKey)
 	if err != nil {
 		return extractResult{}, err
@@ -605,7 +630,7 @@ func overlay(src, dst string) error {
 
 // assetNames returns the names of the chosen assets in order, used as the
 // manifest's ordered asset list (it records the overlay order for re-extraction).
-func assetNames(chosens []gh.Asset) []string {
+func assetNames(chosens []provider.Asset) []string {
 	names := make([]string, len(chosens))
 	for i, c := range chosens {
 		names[i] = c.Name
@@ -615,8 +640,8 @@ func assetNames(chosens []gh.Asset) []string {
 
 // buildBatchItems constructs version-check batch items for non-fixed extracts,
 // resolving each package's source from repos and parsing any pin constraint.
-func buildBatchItems(extracts map[string]config.PackageEntry, repos map[string]string) []gh.BatchItem {
-	items := make([]gh.BatchItem, 0, len(extracts))
+func buildBatchItems(extracts map[string]config.PackageEntry, repos map[string]string) []provider.BatchItem {
+	items := make([]provider.BatchItem, 0, len(extracts))
 	for key, pkg := range extracts {
 		if pkg.Pin == "fixed" {
 			continue
@@ -630,7 +655,7 @@ func buildBatchItems(extracts map[string]config.PackageEntry, repos map[string]s
 			}
 			c = parsed
 		}
-		items = append(items, gh.BatchItem{
+		items = append(items, provider.BatchItem{
 			Key:    key,
 			Source: repos[pkgName],
 			Pin:    c,
@@ -712,20 +737,4 @@ func printNameList(names []string) bool {
 		return true
 	}
 	return false
-}
-
-// releaseFor is the release a version asks for: the latest for none, that tag for an exact version, and the newest
-// release in its line for a major or minor pin.
-func releaseFor(ctx context.Context, ghClient gh.Client, owner, repo, ver string) (gh.Release, error) {
-	if ver == "" {
-		return ghClient.GetLatestRelease(ctx, owner, repo)
-	}
-	c, err := config.ParseConstraint(ver)
-	if err != nil {
-		return gh.Release{}, err
-	}
-	if c.Level == config.PinExact {
-		return ghClient.GetReleaseByTag(ctx, owner, repo, ver)
-	}
-	return ghClient.FindLatestMatching(ctx, owner, repo, c)
 }

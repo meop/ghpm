@@ -57,7 +57,7 @@ func TestCleanBrokenInstalls_MissingShim(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 
@@ -83,7 +83,7 @@ func TestCleanBrokenInstalls_MissingExtract(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 
@@ -116,7 +116,7 @@ func TestCleanBrokenInstalls_HealthyInstall(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 
@@ -147,7 +147,7 @@ func TestCleanBrokenInstalls_PartialShim_TrimsOne(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{"uv": "github.com/astral-sh/uv"},
+		Sources:  map[string]string{"uv": "github.com/astral-sh/uv"},
 		Extracts: map[string]config.PackageEntry{"uv": {Version: "0.7.0", Assets: []string{"uv.tar.gz"}, Bin: map[string]string{"uv": "uv", "uvx": "uvx"}}},
 	}
 
@@ -190,7 +190,7 @@ func TestCleanBrokenInstalls_DryRun_PrintsMessage(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 
@@ -232,7 +232,7 @@ func TestCleanBrokenInstalls_AllShimsMissing_AutoRemovesExtract(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 
@@ -261,7 +261,7 @@ func TestCleanOrphanedBinShims_OrphanedShim(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 
@@ -283,7 +283,7 @@ func TestCleanOrphanedBinShims_KeepsSelfManaged(t *testing.T) {
 	binDir := makeBinDir(t, exeName("ghpm"), "orphan")
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{},
+		Sources:  map[string]string{},
 		Extracts: map[string]config.PackageEntry{},
 	}
 
@@ -322,7 +322,7 @@ func TestCleanOrphanedBinShims_ReportsActualRemovedCount(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{},
+		Sources:  map[string]string{},
 		Extracts: map[string]config.PackageEntry{},
 	}
 
@@ -367,7 +367,7 @@ func TestCleanOrphanedFonts_AllMissing(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos: map[string]string{"nerd-fonts": "github.com/ryanoasis/nerd-fonts"},
+		Sources: map[string]string{"nerd-fonts": "github.com/ryanoasis/nerd-fonts"},
 		Extracts: map[string]config.PackageEntry{"nerd-fonts": {Version: "3.0.0", Assets: []string{"Hack.tar.gz"}, Font: map[string]string{
 			"hack-regular": "Hack/Hack-Regular.ttf",
 			"hack-bold":    "Hack/Hack-Bold.ttf",
@@ -413,7 +413,7 @@ func TestCleanOrphanedFonts_OneMissingKeepsOther(t *testing.T) {
 	makeFontFile(t, fontsDir, "Hack-Regular.ttf")
 
 	manifest := &config.Manifest{
-		Repos: map[string]string{"nerd-fonts": "github.com/ryanoasis/nerd-fonts"},
+		Sources: map[string]string{"nerd-fonts": "github.com/ryanoasis/nerd-fonts"},
 		Extracts: map[string]config.PackageEntry{"nerd-fonts": {Version: "3.0.0", Assets: []string{"Hack.tar.gz"}, Font: map[string]string{
 			"hack-regular": "Hack/Hack-Regular.ttf",
 			"hack-bold":    "Hack/Hack-Bold.ttf",
@@ -454,7 +454,7 @@ func TestCleanOrphanedExtracts_OrphanedExtract(t *testing.T) {
 	}
 
 	cleanOrphanedExtracts(nil, &config.Manifest{
-		Repos:    map[string]string{},
+		Sources:  map[string]string{},
 		Extracts: map[string]config.PackageEntry{},
 	})
 
@@ -480,7 +480,7 @@ func TestCleanOrphanedExtracts_WhatAnOpLeftStagedOrAside(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 

@@ -36,7 +36,7 @@ func TestFilterExtracts(t *testing.T) {
 }
 
 func TestCanonicalKey(t *testing.T) {
-	m := &config.Manifest{Repos: map[string]string{"rg": "github.com/BurntSushi/ripgrep"}}
+	m := &config.Manifest{Sources: map[string]string{"rg": "github.com/BurntSushi/ripgrep"}}
 	repos := map[string]config.RepoEntry{"rg": {URI: "github.com/BurntSushi/ripgrep", Aliases: []string{"ripgrep"}}}
 	cases := []struct{ typed, want string }{
 		{"rg", "rg"},
@@ -127,7 +127,7 @@ func TestRunList_NameFilter(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
 	writeManifest(t, &config.Manifest{
-		Repos: map[string]string{
+		Sources: map[string]string{
 			"fzf": "github.com/junegunn/fzf",
 			"rg":  "github.com/BurntSushi/ripgrep",
 		},
@@ -162,7 +162,7 @@ func TestRunList_ShowsUriTypeAndTarget(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
 	writeManifest(t, &config.Manifest{
-		Repos: map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources: map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{
 			"fzf": {Version: "0.58.0", Pin: "latest", Assets: []string{"fzf-0.58.0-linux_amd64.tar.gz"}, Bin: map[string]string{"fzf": "bin/fzf"}},
 		},
@@ -204,7 +204,7 @@ func TestRunList_NoMatchVsEmpty(t *testing.T) {
 
 	// Something installed, but the filter matches nothing.
 	writeManifest(t, &config.Manifest{
-		Repos: map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources: map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{
 			"fzf": {Version: "0.58.0", Pin: "latest", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}},
 		},
@@ -231,7 +231,7 @@ func TestRunList_WithPackages(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
 	writeManifest(t, &config.Manifest{
-		Repos: map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources: map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{
 			"fzf": {Version: "0.58.0", Pin: "latest", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}},
 		},
@@ -253,7 +253,7 @@ func TestRunList_NamesModeIsSilentWhenThereIsNothingToName(t *testing.T) {
 	ui.SetOutput(&buf)
 	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
 
-	writeManifest(t, &config.Manifest{Repos: map[string]string{}, Extracts: map[string]config.PackageEntry{}})
+	writeManifest(t, &config.Manifest{Sources: map[string]string{}, Extracts: map[string]config.PackageEntry{}})
 	if err := runList(nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -267,11 +267,11 @@ func TestRunList_NamesModeIsSilentWhenThereIsNothingToName(t *testing.T) {
 		err := runList(nil, nil)
 		if err == nil {
 			writeManifest(t, &config.Manifest{
-				Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+				Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 				Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0"}},
 			})
 			err = runList(nil, []string{"nothing-by-this-name"})
-			writeManifest(t, &config.Manifest{Repos: map[string]string{}, Extracts: map[string]config.PackageEntry{}})
+			writeManifest(t, &config.Manifest{Sources: map[string]string{}, Extracts: map[string]config.PackageEntry{}})
 		}
 		*flag = false
 		if err != nil {
@@ -287,7 +287,7 @@ func TestRunList_LongNames(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
 	writeManifest(t, &config.Manifest{
-		Repos: map[string]string{
+		Sources: map[string]string{
 			"fzf": "github.com/junegunn/fzf",
 			"rg":  "github.com/BurntSushi/ripgrep",
 		},
@@ -308,7 +308,7 @@ func TestRunList_ShortNames(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
 	writeManifest(t, &config.Manifest{
-		Repos: map[string]string{
+		Sources: map[string]string{
 			"fzf": "github.com/junegunn/fzf",
 			"rg":  "github.com/BurntSushi/ripgrep",
 		},

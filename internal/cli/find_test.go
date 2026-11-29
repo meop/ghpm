@@ -85,7 +85,7 @@ func TestRunRemove_ByAlias(t *testing.T) {
 	writeRepoTOML(t, aliasedRepos)
 	manifest := func() *config.Manifest {
 		return &config.Manifest{
-			Repos:    map[string]string{"rg": "github.com/BurntSushi/ripgrep"},
+			Sources:  map[string]string{"rg": "github.com/BurntSushi/ripgrep"},
 			Extracts: map[string]config.PackageEntry{"rg": {Version: "14.1.0"}},
 		}
 	}
@@ -120,7 +120,7 @@ func TestRunList_ByAliasWordStart(t *testing.T) {
 	writeSettings(t, &config.Settings{})
 	writeRepoTOML(t, aliasedRepos)
 	writeManifest(t, &config.Manifest{
-		Repos: map[string]string{
+		Sources: map[string]string{
 			"fzf": "github.com/junegunn/fzf",
 			"rg":  "github.com/BurntSushi/ripgrep",
 		},

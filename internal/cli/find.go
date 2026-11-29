@@ -3,22 +3,20 @@ package cli
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/ghapi"
-	"github.com/meop/golie/ui"
+	"github.com/meop/ghpm/internal/resolve"
 )
 
 func newFindCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "find [term...]",
 		Aliases: []string{"f", "fi", "se", "search"},
-		Short:   "List or search cached repos by name, alias, source or description",
+		Short:   "List cached repos by name, alias, source or description; look an org/project up on the hosts",
 		RunE:    runFind,
 	}
 	addNameFormatFlags(cmd)
@@ -54,12 +52,18 @@ func repoFound(name string, entry config.RepoEntry, term string) bool {
 }
 
 func runFind(cmd *cobra.Command, args []string) error {
-	ci, err := initCommand(context.Background(), cmdOptions{Repos: true})
+	ctx := context.Background()
+	if cmd != nil && cmd.Context() != nil {
+		ctx = cmd.Context()
+	}
+	// a slashed name is looked up on the hosts, which takes a token
+	onHosts := slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "/") })
+	ci, err := initCommand(ctx, cmdOptions{Manifest: true, Repos: true, GH: onHosts})
 	if err != nil {
 		return err
 	}
 	repos := ci.repos
-	if len(repos) == 0 {
+	if len(repos) == 0 && !onHosts {
 		print("no repos cached")
 		return nil
 	}
@@ -89,6 +93,11 @@ func runFind(cmd *cobra.Command, args []string) error {
 			print("find: %s", term)
 		}
 
+		if strings.Contains(term, "/") {
+			findPath(ctx, ci, term)
+			continue
+		}
+
 		var matches []repoMatch
 		for name, entry := range repos {
 			if repoFound(name, entry, term) {
@@ -97,8 +106,7 @@ func runFind(cmd *cobra.Command, args []string) error {
 		}
 
 		if len(matches) == 0 {
-			print("no repos matching %q", term)
-			findOnGitHub(term)
+			print("no repos matching %q, name it as org/project to look on the hosts", term)
 			continue
 		}
 
@@ -118,37 +126,54 @@ func runFind(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// findOnGitHub is find's deeper search, and only ever a fallback: GitHub is
-// asked about a term nothing in the registry was found by, and only once the
-// user says so, since it is the one part of find that leaves the machine. What
-// comes back is held to find's own rule (config.SearchReposFound), so the
-// fallback is as wide as find and no wider. With nobody to ask, or with output
-// shaped for a script, there is no fallback.
-func findOnGitHub(term string) {
-	if dryRun || longNames || shortNames || (!yes && !ui.Interactive()) {
-		return
-	}
-	if !promptConfirm(fmt.Sprintf("search github for %q?", term)) {
-		return
-	}
-	if err := ghapi.EnsureToken(); err != nil {
-		printFail(nil, "%v", err)
-		return
-	}
-	hits, err := config.SearchReposFound(term)
+// findPath is find for a slashed name, by the rules add resolves it with, and
+// listing instead of acting. The registry's matches are the answer when it has
+// any; otherwise every known host's is, as found, absent or failed, and nothing
+// is picked between them.
+func findPath(ctx context.Context, ci *cmdInit, term string) {
+	out, err := ci.resolver.Find(ctx, term)
 	if err != nil {
-		printFail(nil, "%v", err)
+		printFail(nil, "%s: %v", term, err)
 		return
 	}
-	if len(hits) == 0 {
-		print("no github repos matching %q", term)
+	if len(out.Results) == 0 {
+		var matches []repoMatch
+		for _, m := range out.Matches {
+			matches = append(matches, newRepoMatch(m.Name, ci.repos[m.Name]))
+		}
+		if len(matches) == 0 {
+			print("%s", noMatch(term, out))
+			return
+		}
+		names := make([]string, len(matches))
+		for i, m := range matches {
+			names[i] = m.name
+		}
+		if !printNameList(names) {
+			printMatchTable(matches)
+		}
 		return
 	}
-	rows := make([][]string, len(hits))
-	for i, h := range hits {
-		rows[i] = []string{"github.com/" + h.FullName, h.Descr}
+	var names []string
+	rows := make([][]string, len(out.Results))
+	for i, r := range out.Results {
+		result := r.Status.String()
+		switch r.Status {
+		case resolve.Found:
+			result += " " + config.NormalizeVersion(r.Release.TagName)
+			names = append(names, r.Source)
+		case resolve.Failed:
+			result += ": " + r.Err.Error()
+		}
+		rows[i] = []string{r.Host, r.Source, result}
 	}
-	printTable([]string{"uri", "descr"}, rows, nil)
+	if printNameList(names) {
+		return
+	}
+	if out.Note != "" {
+		print("%s", out.Note)
+	}
+	printTable([]string{"host", "uri", "result"}, rows, nil)
 }
 
 // printMatchTable renders the repo table, dropping the aliases and descr

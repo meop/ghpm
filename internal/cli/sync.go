@@ -12,8 +12,8 @@ import (
 
 	"github.com/meop/ghpm/internal/asset"
 	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/gh"
 	"github.com/meop/ghpm/internal/parallel"
+	"github.com/meop/ghpm/internal/provider"
 	"github.com/meop/ghpm/internal/shim"
 )
 
@@ -74,7 +74,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	defer ci.close()
 	cfg := ci.cfg
 	manifest := ci.manifest
-	ghClient := ci.gh
+	client := ci.client
 	dirs := ci.dirs
 
 	var hadErrors bool
@@ -114,26 +114,26 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	keyToSource := make(map[string]string, len(targets))
 	for key := range targets {
 		pkgName, _, _ := config.ParseVersionSuffix(key)
-		keyToSource[key] = manifest.Repos[pkgName]
+		keyToSource[key] = manifest.Sources[pkgName]
 	}
-	items := buildBatchItems(targets, manifest.Repos)
+	items := buildBatchItems(targets, manifest.Sources)
 
-	var batchResults []gh.BatchResult
+	var batchResults []provider.BatchResult
 	if renew {
 		// the release to fetch is the one each package has
 		for key, p := range targets {
-			batchResults = append(batchResults, gh.BatchResult{Key: key, LatestTag: p.Tag})
+			batchResults = append(batchResults, provider.BatchResult{Key: key, LatestTag: p.Tag})
 		}
 	} else {
-		batchResults = ghClient.BatchLatestVersions(ctx, items, cfg.CacheTTL)
+		batchResults = client.BatchLatestVersions(ctx, items, cfg.CacheTTL)
 	}
 
 	type syncJob struct {
 		key     string
 		source  string
 		pkg     config.PackageEntry
-		release gh.Release
-		chosens []gh.Asset
+		release provider.Release
+		chosens []provider.Asset
 	}
 
 	type syncTaskResult struct {
@@ -156,7 +156,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 
 	for _, res := range batchResults {
 		if res.Err != nil {
-			if gh.IsRateLimited(res.Err) {
+			if provider.IsRateLimited(res.Err) {
 				skipped++
 				printRateLimited(cfg, res.Key)
 				continue
@@ -220,8 +220,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	// package drops out here and simply never reaches the final table.
 	var ready []syncJob
 	for _, o := range outdated {
-		owner, repo, _ := gh.SplitSource(o.source)
-		rel, err := ghClient.GetReleaseByTag(ctx, owner, repo, o.latestTag)
+		rel, err := client.GetReleaseByTag(ctx, o.source, o.latestTag)
 		if err != nil {
 			printFail(cfg, "%s: %v", o.key, err)
 			hadErrors = true
@@ -273,7 +272,6 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	var downloads []assetDownload
 	cacheDirs := make([]string, len(ready))
 	for i, r := range ready {
-		owner, repo, _ := gh.SplitSource(r.source)
 		cacheDir, err := dirs.ReleaseDir(r.source, r.release.TagName)
 		if err != nil {
 			printFail(cfg, "%s: %v", r.key, err)
@@ -284,12 +282,12 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		cacheDirs[i] = cacheDir
 		for _, a := range r.chosens {
 			downloads = append(downloads, assetDownload{
-				pkgIdx: i, owner: owner, repo: repo, tagName: r.release.DownloadTag(),
+				pkgIdx: i, source: r.source, tagName: r.release.DownloadTag(),
 				cacheDir: cacheDir, displayName: r.key, asset: a,
 			})
 		}
 	}
-	downloadErrs := downloadAllAssets(ctx, ghClient, downloads, cfg.NumParallel)
+	downloadErrs := downloadAllAssets(ctx, client, downloads, cfg.NumParallel)
 
 	syncTasks := make([]parallel.Task[syncTaskResult], 0, len(ready))
 	for i, r := range ready {
@@ -623,11 +621,11 @@ func syncPkgFonts(cfg *config.Settings, jrn *journal, pkgDir, oldPkgDir string, 
 // version, or two stored assets collapsing onto one — yields (nil, false) so
 // the caller re-prompts the whole package from scratch rather than silently
 // carrying over a half-matched (or scoring-guessed) set.
-func resolvePriorAssets(assets []gh.Asset, oldNames []string, newVersion string) ([]gh.Asset, bool) {
+func resolvePriorAssets(assets []provider.Asset, oldNames []string, newVersion string) ([]provider.Asset, bool) {
 	if len(oldNames) == 0 {
 		return nil, false
 	}
-	chosens := make([]gh.Asset, 0, len(oldNames))
+	chosens := make([]provider.Asset, 0, len(oldNames))
 	seen := make(map[string]bool, len(oldNames))
 	for _, name := range oldNames {
 		match, ok := asset.ResolveByHint(assets, name, newVersion)

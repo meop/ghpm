@@ -9,8 +9,8 @@ import (
 
 	"github.com/meop/ghpm/internal/asset"
 	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/gh"
 	"github.com/meop/ghpm/internal/parallel"
+	"github.com/meop/ghpm/internal/provider"
 )
 
 func newDownloadCmd() *cobra.Command {
@@ -35,9 +35,7 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	}
 	defer ci.close()
 	cfg := ci.cfg
-	manifest := ci.manifest
-	repos := ci.repos
-	ghClient := ci.gh
+	client := ci.client
 	dirs := ci.dirs
 
 	type dlJob struct {
@@ -45,8 +43,8 @@ func runDownload(cmd *cobra.Command, args []string) error {
 		source  string
 		version string
 		pinned  bool
-		release gh.Release
-		chosen  gh.Asset
+		release provider.Release
+		chosen  provider.Asset
 	}
 
 	// resolved is the parallel phase's output: the network fetch plus scored
@@ -63,27 +61,18 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	var failedItems []failedItem
 	for _, arg := range args {
 		name, ver, pinned := config.ParseVersionSuffix(arg)
-		if err := config.ValidateName(name); err != nil {
-			printFail(cfg, "%s: %v", name, err)
-			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: name, reason: err.Error()})
-			continue
-		}
-		source, err := config.ResolveSource(name, ver, manifest, repos)
+		pick, err := chooseSource(ctx, ci, name, ver)
 		if err != nil {
 			printFail(cfg, "%s: %v", name, err)
 			hadErrors = true
 			failedItems = append(failedItems, failedItem{name: name, reason: err.Error()})
 			continue
 		}
+		name, source := pick.name, pick.source
 		tasks = append(tasks, parallel.Task[resolved]{
 			Name: name,
 			Run: func() (resolved, error) {
-				owner, repo, err := gh.SplitSource(source)
-				if err != nil {
-					return resolved{}, err
-				}
-				rel, err := releaseFor(ctx, ghClient, owner, repo, ver)
+				rel, err := releaseOf(ctx, client, pick, ver)
 				if err != nil {
 					return resolved{}, err
 				}
@@ -162,7 +151,6 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	var downloads []assetDownload
 	dests := make([]string, len(ready))
 	for i, r := range ready {
-		owner, repo, _ := gh.SplitSource(r.source)
 		dest := destPath
 		if dest == "" {
 			var err error
@@ -176,11 +164,11 @@ func runDownload(cmd *cobra.Command, args []string) error {
 		}
 		dests[i] = dest
 		downloads = append(downloads, assetDownload{
-			pkgIdx: i, owner: owner, repo: repo, tagName: r.release.DownloadTag(),
+			pkgIdx: i, source: r.source, tagName: r.release.DownloadTag(),
 			cacheDir: dest, displayName: r.name, asset: r.chosen,
 		})
 	}
-	downloadErrs := downloadAllAssets(ctx, ghClient, downloads, cfg.NumParallel)
+	downloadErrs := downloadAllAssets(ctx, client, downloads, cfg.NumParallel)
 
 	successCount := 0
 	for i, r := range ready {

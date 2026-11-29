@@ -39,11 +39,15 @@ ghpm add fzf@14           # install latest fzf 14.x (tracks within major)
 ghpm add fzf@14.1         # install latest fzf 14.1.x (tracks within minor)
 ghpm add fzf@14.1.0       # install exact fzf 14.1.0 (static, never updates)
 ghpm add fzf ripgrep bat  # install multiple in parallel
+ghpm add junegunn/fzf     # a project the registry does not know, looked up by its exact path on each known host
+ghpm add github.com/junegunn/fzf  # ...or named in full, with its host
+ghpm add gitlab.example.org/team/sub/tool # a host ghpm does not know is probed for its provider
 
 ghpm list                 # show installed packages
 ghpm list fzf rip         # show only packages a term starts a word of
 ghpm find fzf             # search cached repos by name, alias, source or description
 ghpm find regex           # ...when what you remember is what the tool does
+ghpm find junegunn/fzf    # which known hosts have that project, with what release, and which failed to answer
 ghpm info fzf             # show available releases and assets
 ghpm info fzf@0           # ...and the assets of the newest release a pin allows, as add would pick it
 ghpm outdated             # check for updates
@@ -143,9 +147,9 @@ warn = "yellow"
 
 ### Repo map
 
-Package names like `fzf` are resolved to GitHub repos via `~/.ghpm/repo/`. Any `repo.toml` file anywhere in that
-directory tree contributes to the map — files are merged alphabetically by path, with later files taking precedence on
-conflicts. Invalid TOML is a fatal error. Each file is one section per package:
+Package names like `fzf` are resolved to sources via `~/.ghpm/repo/`. Any `repo.toml` file anywhere in that directory
+tree contributes to the map — files are merged alphabetically by path, with later files taking precedence on conflicts.
+Invalid TOML is a fatal error. Each file is one section per package:
 
 ```toml
 [rg]
@@ -154,11 +158,68 @@ descr = "Recursively search directories with regex, respecting gitignore."
 aliases = ["ripgrep"]
 ```
 
-`uri` is the `github.com/owner/repo` path. `descr` is optional — one sentence about the tool, shown as a column by `ghpm
-find` and under the header by `ghpm info`. `aliases` is optional too — other names the tool is commonly called, accepted
-wherever the key is: `ghpm add ripgrep` installs `rg`. The package is always installed, listed and shimmed under its
-key. The older flat form (`fzf = "github.com/junegunn/fzf"`) is still read, so an existing personal `repo.toml` keeps
-working as is.
+`uri` is the package's source: a host and a path, as in `github.com/owner/repo`. `descr` is optional — one sentence
+about the tool, shown as a column by `ghpm find` and under the header by `ghpm info`. `aliases` is optional too — other
+names the tool is commonly called, accepted wherever the key is: `ghpm add ripgrep` installs `rg`. The package is always
+installed, listed and shimmed under its key. The older flat form (`fzf = "github.com/junegunn/fzf"`) is still read, so
+an existing personal `repo.toml` keeps working as is.
+
+### How names are matched
+
+A command that acts takes a name whole. `add`, `remove`, `sync` and `info` accept a package's key or one of its aliases,
+exactly as spelled (case aside) — `rip` is not `ripgrep`, and a shorter spelling you want is another alias in your own
+`repo.toml`.
+
+A command that reads takes the start of a word. `find`, `list` and `outdated` match a term against the beginning of any
+word, a word being whatever sits between characters that are not letters or digits: `go` finds `golangci-lint` and
+`go-task`, and never `cargo`. `list` and `outdated` look at installed names and their aliases; `find` also looks at each
+entry's `owner/repo` and `descr`. Look with `find`, then act with the name it shows.
+
+### How a name finds its source
+
+Nothing is searched, and nothing is guessed. ghpm looks a name up in the registry, or asks the hosts for exactly the
+path you gave it:
+
+- **A bare name** (`fzf`) is a registry name or alias, or something already installed, and nothing else. It is never
+  looked up on a host; for a project the registry does not know, give `org/project`.
+- **`host/path`** (`github.com/junegunn/fzf`, `gitlab.com/group/subgroup/project`) is that project on that host. A first
+  part that is not a host ghpm knows but has a dot in it is probed, anonymously, to see if a GitHub Enterprise or GitLab
+  server answers there; if one does it is a host, and if not the name is read as `org/project`. A host with a port is
+  not supported.
+- **`org/project`** (`junegunn/fzf`) is first matched against the registry's sources, and when none has that path, asked
+  of every known host, with a release your request (a pin included) matches. The known hosts are `github.com`,
+  `gitlab.com` and then any others ghpm has been told of or has installed from, by name. One match goes straight to the
+  usual confirmation. Several are a numbered pick in that order, and `-y` takes the first, except when a host ahead of
+  it did not answer (a rate limit, a network or server error): then ghpm cannot know which row it would have taken, and
+  skips the name. A host that failed is reported as failed, never as not having the project. A name nothing has is
+  skipped and the rest go on.
+
+GitLab hosts are recognised but not yet installable. ghpm sends its token to `github.com` only; GitHub Enterprise hosts
+are asked without one. Once something is installed from a host that was probed, its provider is kept in the manifest, so
+the next run does not probe it again; a probe made by `find`, or for a host nothing is installed from, is forgotten.
+`ghpm tidy` drops a kept host no installed package is on.
+
+`ghpm pull` fetches `repo.toml` files from | | `skip_hash_check` | `false` | Permanently skip SHA256 hash verification
+(same as always passing `--skip-hash-check`) |
+
+### Repo map
+
+Package names like `fzf` are resolved to sources via `~/.ghpm/repo/`. Any `repo.toml` file anywhere in that directory
+tree contributes to the map — files are merged alphabetically by path, with later files taking precedence on conflicts.
+Invalid TOML is a fatal error. Each file is one section per package:
+
+```toml
+[rg]
+uri = "github.com/BurntSushi/ripgrep"
+descr = "Recursively search directories with regex, respecting gitignore."
+aliases = ["ripgrep"]
+```
+
+`uri` is the package's source: a host and a path, as in `github.com/owner/repo`. `descr` is optional — one sentence
+about the tool, shown as a column by `ghpm find` and under the header by `ghpm info`. `aliases` is optional too — other
+names the tool is commonly called, accepted wherever the key is: `ghpm add ripgrep` installs `rg`. The package is always
+installed, listed and shimmed under its key. The older flat form (`fzf = "github.com/junegunn/fzf"`) is still read, so
+an existing personal `repo.toml` keeps working as is.
 
 ### How names are matched
 
@@ -187,8 +248,6 @@ other command looks for a newer one: each uses what is there, and only fetches o
 machine. A release is checked before it is used: its archive against the release's checksums, and those checksums
 against their signature by the meop release key. Shims keep the wedge they were stamped with until `ghpm sync
 --reinstall` restamps them. `ghpm upgrade` checks ghpm's own release the same way.
-
-If a name isn't in the map, `ghpm` looks for GitHub repos of exactly that name and prompts you to pick one.
 
 ## Behavior
 

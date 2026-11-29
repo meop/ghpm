@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/gh"
+	"github.com/meop/ghpm/internal/provider"
 	"github.com/meop/golie/ui"
 )
 
@@ -84,7 +84,7 @@ func TestSelectAssetAuto_JunkLosesOnScoreAlone(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("platform-specific test")
 	}
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "fzf-0.56.0-linux_amd64.tar.gz", Size: 1_000_000},
 		{Name: "fzf-0.56.0-linux_amd64.tar.gz.sha256", Size: 89},
 		{Name: "fzf-0.56.0-darwin_amd64.tar.gz", Size: 1_000_000},
@@ -102,7 +102,7 @@ func TestSelectAssetAuto_JunkLosesOnScoreAlone(t *testing.T) {
 }
 
 func TestSelectAsset_ExactHint(t *testing.T) {
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "fzf-0.56.0-linux_amd64.tar.gz", Size: 1000},
 		{Name: "fzf-0.56.0-darwin_amd64.tar.gz", Size: 1000},
 	}
@@ -119,7 +119,7 @@ func TestSelectAsset_PlatformMatch(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("platform-specific test")
 	}
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "tool-linux-amd64.tar.gz", Size: 100},
 		{Name: "tool-darwin-amd64.tar.gz", Size: 100},
 		{Name: "tool-windows-amd64.zip", Size: 100},
@@ -140,7 +140,7 @@ func TestSelectAsset_ExcludesAbbreviatedOtherOS(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("platform-specific test")
 	}
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "tool-bin-win-cuda-x64.zip", Size: 100},
 		{Name: "tool-bin-someunlisteddistro-x64.tar.gz", Size: 100},
 	}
@@ -233,7 +233,7 @@ func TestScoreAsset_PlatformDetection(t *testing.T) {
 }
 
 func TestMatchByHint_SameVersion(t *testing.T) {
-	candidates := []gh.Asset{
+	candidates := []provider.Asset{
 		{Name: "ghpm-0.1.7-darwin-amd64.tar.gz", Size: 100},
 		{Name: "ghpm-0.1.7-linux-amd64.tar.gz", Size: 100},
 		{Name: "ghpm-0.1.7-windows-amd64.zip", Size: 100},
@@ -248,7 +248,7 @@ func TestMatchByHint_SameVersion(t *testing.T) {
 }
 
 func TestMatchByHint_CrossVersion(t *testing.T) {
-	candidates := []gh.Asset{
+	candidates := []provider.Asset{
 		{Name: "fzf-0.71.0-linux_amd64.tar.gz", Size: 100},
 		{Name: "fzf-0.71.0-darwin_amd64.tar.gz", Size: 100},
 	}
@@ -265,7 +265,7 @@ func TestMatchByHint_MultipleMatches(t *testing.T) {
 	// Two differently-cased asset names that tokenize identically (Tokenize
 	// lowercases) — both an exact match for the hint, genuinely ambiguous
 	// regardless of newVersion (an exact match never even consults it).
-	candidates := []gh.Asset{
+	candidates := []provider.Asset{
 		{Name: "tool-linux-amd64.tar.gz", Size: 100},
 		{Name: "Tool-Linux-AMD64.tar.gz", Size: 100},
 	}
@@ -281,7 +281,7 @@ func TestMatchByHint_MultipleMatches(t *testing.T) {
 // forcing a full asset reprompt on every sync even though nothing about the
 // user's prior selection had actually changed.
 func TestMatchByHint_BuildNumberPrefix(t *testing.T) {
-	candidates := []gh.Asset{
+	candidates := []provider.Asset{
 		{Name: "llama-b2345-bin-ubuntu-x64.zip", Size: 100},
 		{Name: "llama-b2345-bin-macos-arm64.zip", Size: 100},
 	}
@@ -299,7 +299,7 @@ func TestMatchByHint_BuildNumberPrefix(t *testing.T) {
 // digits differ), but its embedded version isn't the release actually being
 // resolved. That must not be silently accepted.
 func TestMatchByHint_VersionMismatch_NoMatch(t *testing.T) {
-	candidates := []gh.Asset{
+	candidates := []provider.Asset{
 		{Name: "llama-b2346-bin-ubuntu-x64.zip", Size: 100},
 	}
 	_, ok := matchByHint(candidates, "llama-b2300-bin-ubuntu-x64.zip", "2345")
@@ -313,7 +313,7 @@ func TestMatchByHint_VersionMismatch_NoMatch(t *testing.T) {
 // positionally relative to how the platform tokens happen to be scanned —
 // matching is order-independent, not just tolerant of the version position.
 func TestMatchByHint_TokenOrderIndependent(t *testing.T) {
-	candidates := []gh.Asset{
+	candidates := []provider.Asset{
 		{Name: "tool-linux-b200-amd64.tar.gz", Size: 100},
 	}
 	chosen, ok := matchByHint(candidates, "tool-b100-linux-amd64.tar.gz", "200")
@@ -326,7 +326,7 @@ func TestMatchByHint_TokenOrderIndependent(t *testing.T) {
 }
 
 func TestMatchByHint_DifferentStructure(t *testing.T) {
-	candidates := []gh.Asset{
+	candidates := []provider.Asset{
 		{Name: "ghpm-0.1.7-darwin-amd64-something.tar.gz", Size: 100},
 	}
 	_, ok := matchByHint(candidates, "ghpm-0.1.6-darwin-amd64.tar.gz", "0.1.7")
@@ -336,7 +336,7 @@ func TestMatchByHint_DifferentStructure(t *testing.T) {
 }
 
 func TestMatchByHint_BunVPrefix(t *testing.T) {
-	candidates := []gh.Asset{
+	candidates := []provider.Asset{
 		{Name: "bun-v1.3.14-linux-x64.zip", Size: 100},
 		{Name: "bun-v1.3.14-darwin-x64.zip", Size: 100},
 	}
@@ -377,7 +377,7 @@ func TestScoreAsset_HasNegative(t *testing.T) {
 // x86_64-unknown-linux-gnu: on Linux the Android one tied and won. iOS and Apple's other
 // mobile systems are kept off macOS the same way.
 func TestSelectAssetAuto_MobileBuildsAreNotDesktop(t *testing.T) {
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "dprint-x86_64-linux-android.zip", Size: 100},
 		{Name: "dprint-x86_64-unknown-linux-gnu.zip", Size: 100},
 		{Name: "dprint-aarch64-linux-android.zip", Size: 100},
@@ -455,7 +455,7 @@ func TestSelectAssetAuto_SingleCompatible(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("platform-specific test")
 	}
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "tool-linux-amd64.tar.gz", Size: 100},
 		{Name: "tool-darwin-amd64.tar.gz", Size: 100},
 		{Name: "tool-windows-amd64.zip", Size: 100},
@@ -475,7 +475,7 @@ func TestSelectAssetAuto_BareBinaries(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("platform-specific test")
 	}
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "shfmt_v3.13.1_darwin_amd64", Size: 100},
 		{Name: "shfmt_v3.13.1_darwin_arm64", Size: 100},
 		{Name: "shfmt_v3.13.1_linux_386", Size: 100},
@@ -506,7 +506,7 @@ func TestSelectAssetAuto_PrefersCanonicalAlias(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("platform-specific test")
 	}
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "tool-linux-x64.tar.gz", Size: 100},
 		{Name: "tool-linux-amd64.tar.gz", Size: 100},
 	}
@@ -529,7 +529,7 @@ func TestSelectAssetAuto_MultipleCompatible(t *testing.T) {
 	// "-a"/"-b" are genuinely arbitrary — nothing in scoreAsset or
 	// secondaryScore weighs them, so these two truly tie and must prompt,
 	// unlike a canonical-vs-alias pair (see PrefersCanonicalAlias above).
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "tool-linux-amd64-a.tar.gz", Size: 100},
 		{Name: "tool-linux-amd64-b.tar.gz", Size: 100},
 		{Name: "tool-darwin-amd64.tar.gz", Size: 100},
@@ -553,7 +553,7 @@ func TestSelectAssetAuto_NoCompatible(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("platform-specific test")
 	}
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "tool-darwin-amd64.tar.gz", Size: 100},
 		{Name: "tool-windows-amd64.zip", Size: 100},
 	}
@@ -577,7 +577,7 @@ func TestSelectAssetAuto_DebNeverWinsByDefault(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("platform-specific test")
 	}
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "tool_1.0-1_i386.deb", Size: 100},
 		{Name: "tool-v1.0-windows-amd64.zip", Size: 100},
 	}
@@ -601,7 +601,7 @@ func TestSelectAssetAuto_WrongPlatformIsNotNothingScored(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("platform-specific test")
 	}
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "app-darwin-arm64", Size: 100},
 		{Name: "app-windows-arm64", Size: 100},
 	}
@@ -624,7 +624,7 @@ func TestSelectAssetAuto_WrongPlatformIsNotNothingScored(t *testing.T) {
 // heuristics coming up empty, not a real choice for the user to make, so it
 // reports the same "no compatible assets" error as an empty release instead.
 func TestSelectAssetAuto_NothingScoredReturnsError(t *testing.T) {
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "readme.txt", Size: 100},
 		{Name: "notes.dat", Size: 100},
 	}
@@ -656,7 +656,7 @@ func stdinPipe(t *testing.T, input string) {
 }
 
 func TestPromptWithShowMore_Empty_SelectsFirst(t *testing.T) {
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "a.tar.gz", Size: 1},
 		{Name: "b.tar.gz", Size: 2},
 	}
@@ -668,7 +668,7 @@ func TestPromptWithShowMore_Empty_SelectsFirst(t *testing.T) {
 }
 
 func TestPromptWithShowMore_SelectSecond(t *testing.T) {
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "a.tar.gz", Size: 1},
 		{Name: "b.tar.gz", Size: 2},
 	}
@@ -680,7 +680,7 @@ func TestPromptWithShowMore_SelectSecond(t *testing.T) {
 }
 
 func TestPromptWithShowMore_Skip(t *testing.T) {
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "tool-linux-amd64.tar.gz", Size: 100},
 		{Name: "tool-darwin-amd64.tar.gz", Size: 100},
 	}
@@ -692,8 +692,8 @@ func TestPromptWithShowMore_Skip(t *testing.T) {
 }
 
 func TestPromptWithShowMore_ShowMore_Empty_SelectsFirst(t *testing.T) {
-	compatible := []gh.Asset{{Name: "a.tar.gz", Size: 1}, {Name: "b.tar.gz", Size: 2}}
-	hidden := []gh.Asset{{Name: "c.tar.gz", Size: 3}}
+	compatible := []provider.Asset{{Name: "a.tar.gz", Size: 1}, {Name: "b.tar.gz", Size: 2}}
+	hidden := []provider.Asset{{Name: "c.tar.gz", Size: 3}}
 	stdinPipe(t, "3\n\n")
 	got, err := promptWithShowMore(compatible, hidden, "")
 	if err != nil || got.Name != "a.tar.gz" {
@@ -708,7 +708,7 @@ func TestPromptFromCandidates_Label(t *testing.T) {
 	var buf bytes.Buffer
 	ui.SetOutput(&buf)
 	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
-	ac := AssetCandidates{Compatible: []gh.Asset{
+	ac := AssetCandidates{Compatible: []provider.Asset{
 		{Name: "a.tar.gz", Size: 1},
 		{Name: "b.tar.gz", Size: 2},
 	}}
@@ -722,7 +722,7 @@ func TestPromptFromCandidates_Label(t *testing.T) {
 }
 
 func TestPromptSelect_Empty_SelectsFirst(t *testing.T) {
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "a.tar.gz", Size: 1},
 		{Name: "b.tar.gz", Size: 2},
 	}
@@ -734,7 +734,7 @@ func TestPromptSelect_Empty_SelectsFirst(t *testing.T) {
 }
 
 func TestPromptSelect_SelectSecond(t *testing.T) {
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "a.tar.gz", Size: 1},
 		{Name: "b.tar.gz", Size: 2},
 	}
@@ -746,7 +746,7 @@ func TestPromptSelect_SelectSecond(t *testing.T) {
 }
 
 func TestPromptSelect_Skip(t *testing.T) {
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "tool-linux-amd64.tar.gz", Size: 100},
 		{Name: "tool-darwin-amd64.tar.gz", Size: 100},
 	}
@@ -758,7 +758,7 @@ func TestPromptSelect_Skip(t *testing.T) {
 }
 
 func TestPromptAssetsMulti_AutoChosen(t *testing.T) {
-	chosen := gh.Asset{Name: "a.tar.gz", Size: 1}
+	chosen := provider.Asset{Name: "a.tar.gz", Size: 1}
 	got, err := PromptAssetsMulti(AssetCandidates{Chosen: chosen}, "")
 	if err != nil || len(got) != 1 || got[0].Name != "a.tar.gz" {
 		t.Errorf("got %v, %v; want [a.tar.gz], nil", got, err)
@@ -766,7 +766,7 @@ func TestPromptAssetsMulti_AutoChosen(t *testing.T) {
 }
 
 func TestPromptAssetsMulti_Empty_SelectsFirst(t *testing.T) {
-	compatible := []gh.Asset{
+	compatible := []provider.Asset{
 		{Name: "a.tar.gz", Size: 1},
 		{Name: "b.tar.gz", Size: 2},
 	}
@@ -778,7 +778,7 @@ func TestPromptAssetsMulti_Empty_SelectsFirst(t *testing.T) {
 }
 
 func TestPromptAssetsMulti_SelectMultiple(t *testing.T) {
-	compatible := []gh.Asset{
+	compatible := []provider.Asset{
 		{Name: "a.tar.gz", Size: 1},
 		{Name: "b.tar.gz", Size: 2},
 	}
@@ -790,7 +790,7 @@ func TestPromptAssetsMulti_SelectMultiple(t *testing.T) {
 }
 
 func TestPromptAssetsMulti_Skip(t *testing.T) {
-	compatible := []gh.Asset{
+	compatible := []provider.Asset{
 		{Name: "a.tar.gz", Size: 1},
 		{Name: "b.tar.gz", Size: 2},
 	}
@@ -802,8 +802,8 @@ func TestPromptAssetsMulti_Skip(t *testing.T) {
 }
 
 func TestPromptAssetsMulti_ShowMore_Empty_SelectsFirst(t *testing.T) {
-	compatible := []gh.Asset{{Name: "a.tar.gz", Size: 1}, {Name: "b.tar.gz", Size: 2}}
-	hidden := []gh.Asset{{Name: "c.tar.gz", Size: 3}}
+	compatible := []provider.Asset{{Name: "a.tar.gz", Size: 1}, {Name: "b.tar.gz", Size: 2}}
+	hidden := []provider.Asset{{Name: "c.tar.gz", Size: 3}}
 	stdinPipe(t, "3\n\n")
 	got, err := PromptAssetsMulti(AssetCandidates{Compatible: compatible, Hidden: hidden}, "")
 	if err != nil || len(got) != 1 || got[0].Name != "a.tar.gz" {
@@ -972,7 +972,7 @@ func TestSelectAssetAuto_MonorepoSiblingTools(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("platform-specific test")
 	}
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "codex-app-server-x86_64-unknown-linux-musl.tar.gz", Size: 100},
 		{Name: "codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz", Size: 100},
 		{Name: "codex-x86_64-unknown-linux-musl.tar.gz", Size: 100},
@@ -996,7 +996,7 @@ func TestSelectAssetAuto_Dedup(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("platform-specific test")
 	}
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "tool-linux-amd64.tar.gz", Size: 100},
 		{Name: "tool-linux-amd64.zip", Size: 100},
 		{Name: "tool-darwin-amd64.tar.gz", Size: 100},
@@ -1011,7 +1011,7 @@ func TestSelectAssetAuto_Dedup(t *testing.T) {
 }
 
 func TestSelectAssetAuto_CompatibleAlphabeticalOrder(t *testing.T) {
-	assets := []gh.Asset{
+	assets := []provider.Asset{
 		{Name: "tool-zzz.zip", Size: 100},
 		{Name: "tool-aaa.zip", Size: 100},
 		{Name: "tool-mmm.zip", Size: 100},

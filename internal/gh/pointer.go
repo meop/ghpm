@@ -25,7 +25,7 @@ var pointerAssetNames = []string{
 // pointed-to release's, when a pointer asset is present. AssetTag records the
 // tag those assets actually hang off, since that — not TagName — is the tag a
 // download of them has to name.
-func resolvePointerRelease(ctx context.Context, owner, repo string, rel Release) (Release, error) {
+func resolvePointerRelease(ctx context.Context, r repoRef, rel Release) (Release, error) {
 	var pointer string
 	for _, a := range rel.Assets {
 		if slices.Contains(pointerAssetNames, a.Name) {
@@ -43,7 +43,7 @@ func resolvePointerRelease(ctx context.Context, owner, repo string, rel Release)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 
-	if err := DownloadAsset(ctx, owner, repo, rel.TagName, pointer, tmp); err != nil {
+	if err := downloadAsset(ctx, r, rel.TagName, pointer, tmp); err != nil {
 		return Release{}, fmt.Errorf("release %s: fetching %s: %w", rel.TagName, pointer, err)
 	}
 	body, err := os.ReadFile(filepath.Join(tmp, pointer))
@@ -55,7 +55,7 @@ func resolvePointerRelease(ctx context.Context, owner, repo string, rel Release)
 		return Release{}, fmt.Errorf("release %s: %s was empty", rel.TagName, pointer)
 	}
 
-	hopped, err := viewRelease(ctx, owner, repo, tag)
+	hopped, err := viewRelease(ctx, r, tag)
 	if err != nil {
 		return Release{}, fmt.Errorf("release %s points at %q, which could not be fetched: %w", rel.TagName, tag, err)
 	}

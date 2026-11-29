@@ -1,0 +1,444 @@
+package resolve_test
+
+import (
+	"context"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/meop/golie/manifest"
+
+	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/ghpm/internal/fakegh"
+	"github.com/meop/ghpm/internal/gh"
+	"github.com/meop/ghpm/internal/gitlab"
+	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/ghpm/internal/resolve"
+)
+
+// env is a resolver over a fake GitHub (github.com and Enterprise hosts on it)
+// and a fake probe, with an empty registry and manifest the test fills.
+type env struct {
+	gh       *fakegh.Server
+	probe    *fakegh.Probe
+	manifest *config.Manifest
+	hosts    *provider.Hosts
+	registry map[string]config.RepoEntry
+	r        *resolve.Resolver
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("GHPM_TEST_HOME", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "AppData", "Local"))
+	e := &env{gh: fakegh.New(t), probe: fakegh.NewProbe(), manifest: manifest.New(), registry: map[string]config.RepoEntry{}}
+	old := provider.ProbeClient
+	provider.ProbeClient = e.probe.Client()
+	t.Cleanup(func() { provider.ProbeClient = old })
+	e.hosts = &provider.Hosts{Manifest: e.manifest}
+	router := provider.NewRouter(e.hosts, map[string]provider.Provider{provider.GitHub: gh.New(), provider.GitLab: gitlab.New()})
+	e.r = &resolve.Resolver{Router: router, Manifest: e.manifest, Registry: e.registry, Workers: 3}
+	return e
+}
+
+// release puts a release of tag on repo of the fake GitHub, or of an Enterprise host's when host is not "".
+func (e *env) release(host, repo string, tags ...string) {
+	s := e.gh
+	if host != "" {
+		s = e.gh.Host(host)
+	}
+	for _, tag := range tags {
+		s.AddRelease(repo, fakegh.Release{Tag: tag})
+	}
+}
+
+// ghe makes host a known Enterprise host, by the manifest.
+func (e *env) ghe(host string) {
+	e.manifest.Hosts[host] = manifest.Host{Provider: provider.GitHub}
+}
+
+func (e *env) calls() int { return len(e.gh.Calls()) + len(e.probe.Calls()) }
+
+func sources(ms []resolve.Match) []string {
+	var out []string
+	for _, m := range ms {
+		out = append(out, m.Source)
+	}
+	return out
+}
+
+func hostsOf(rs []resolve.HostResult) []string {
+	var out []string
+	for _, r := range rs {
+		out = append(out, r.Host)
+	}
+	return out
+}
+
+func status(out resolve.Outcome, host string) resolve.Status {
+	for _, r := range out.Results {
+		if r.Host == host {
+			return r.Status
+		}
+	}
+	return -1
+}
+
+var ctx = context.Background()
+
+func TestBareName_IsTheRegistrysAloneAndNeverLookedUp(t *testing.T) {
+	e := newEnv(t)
+	e.registry["rg"] = config.RepoEntry{URI: "github.com/BurntSushi/ripgrep", Aliases: []string{"ripgrep"}}
+	e.manifest.Sources["bat"] = "github.com/sharkdp/bat"
+	// a project that exists on a host is not a registry name
+	e.release("", "junegunn/fzf", "v1.0.0")
+
+	for typed, want := range map[string]string{
+		"rg":      "github.com/BurntSushi/ripgrep",
+		"ripgrep": "github.com/BurntSushi/ripgrep",
+		"bat":     "github.com/sharkdp/bat",
+		"gh":      "github.com/cli/cli",
+	} {
+		out, err := e.r.Resolve(ctx, typed, "")
+		if err != nil || len(out.Matches) != 1 || out.Matches[0].Source != want {
+			t.Errorf("%s: %+v, %v; want %s", typed, out.Matches, err, want)
+		}
+	}
+	// an alias is another way to say the name, never another name to install under
+	if out, _ := e.r.Resolve(ctx, "ripgrep", ""); out.Matches[0].Name != "rg" {
+		t.Errorf("installed as %q, want rg", out.Matches[0].Name)
+	}
+
+	_, err := e.r.Resolve(ctx, "fzf", "")
+	if err == nil || !strings.Contains(err.Error(), "org/project") {
+		t.Errorf("an unknown bare name is skipped with guidance to give a slashed name: %v", err)
+	}
+	if n := e.calls(); n != 0 {
+		t.Errorf("a bare name is never looked up remotely: %d requests", n)
+	}
+	if _, err := e.r.Resolve(ctx, "bad name", ""); err == nil {
+		t.Error("a name with a space is not a name")
+	}
+}
+
+func TestFullPath_OnAKnownHost(t *testing.T) {
+	e := newEnv(t)
+	e.registry["rg"] = config.RepoEntry{URI: "github.com/BurntSushi/ripgrep"}
+	e.hosts.Registry = map[string]string{"gl.example.org": provider.GitLab}
+
+	cases := []struct{ typed, name, source string }{
+		{"github.com/sharkdp/bat", "bat", "github.com/sharkdp/bat"},
+		// a registry source it equals exactly gives the registry's name
+		{"github.com/BurntSushi/ripgrep", "rg", "github.com/BurntSushi/ripgrep"},
+		// nested groups, and dots in them
+		{"gitlab.com/group/subgroup/project", "project", "gitlab.com/group/subgroup/project"},
+		{"gl.example.org/team.x/sub/tool", "tool", "gl.example.org/team.x/sub/tool"},
+		{"github.com/vercel/next.js", "next.js", "github.com/vercel/next.js"},
+	}
+	for _, c := range cases {
+		out, err := e.r.Resolve(ctx, c.typed, "")
+		if err != nil || len(out.Matches) != 1 || out.Matches[0].Name != c.name || out.Matches[0].Source != c.source {
+			t.Errorf("%s: %+v, %v; want %s as %s", c.typed, out.Matches, err, c.source, c.name)
+		}
+	}
+	if n := e.calls(); n != 0 {
+		t.Errorf("a full path is taken as given, with no lookup: %d requests", n)
+	}
+	for _, bad := range []string{"github.com/onlyone", "gitlab.com/"} {
+		if _, err := e.r.Resolve(ctx, bad, ""); err == nil {
+			t.Errorf("%s is not a project", bad)
+		}
+	}
+}
+
+func TestFirstComponentWithADot_IsProbedForAHost(t *testing.T) {
+	e := newEnv(t)
+	e.probe.GHE("ghe.example.com", "org/tool")
+
+	out, err := e.r.Resolve(ctx, "ghe.example.com/org/tool", "")
+	if err != nil || len(out.Matches) != 1 || out.Matches[0].Source != "ghe.example.com/org/tool" || out.Matches[0].Name != "tool" {
+		t.Fatalf("%+v, %v", out.Matches, err)
+	}
+	// it is a host for this run only, until something is installed from it
+	if _, known := e.hosts.Known("ghe.example.com"); known || len(e.manifest.Hosts) != 0 {
+		t.Error("a probe is not kept")
+	}
+	e.hosts.Remember(e.manifest, "ghe.example.com")
+	if e.manifest.Hosts["ghe.example.com"].Provider != provider.GitHub {
+		t.Errorf("recorded once installed from: %v", e.manifest.Hosts)
+	}
+}
+
+func TestFirstComponentWithADot_NoProviderMeansItIsAProjectPath(t *testing.T) {
+	e := newEnv(t)
+	e.probe.Up("my.group")
+	e.release("", "my.group/proj", "v1.0.0")
+
+	out, err := e.r.Resolve(ctx, "my.group/proj", "")
+	if err != nil || len(out.Matches) != 1 || out.Matches[0].Source != "github.com/my.group/proj" {
+		t.Fatalf("a dot alone does not make a host: %+v, %v", out.Matches, err)
+	}
+	if !strings.Contains(out.Note, "no supported provider") {
+		t.Errorf("note = %q", out.Note)
+	}
+
+	// and when it then matches nothing, the note says why the first part was not a host
+	out, err = e.r.Resolve(ctx, "my.group/missing", "")
+	if err != nil || len(out.Matches) != 0 || !strings.Contains(out.Note, "my.group found no supported provider") {
+		t.Errorf("%+v, %v", out, err)
+	}
+
+	// a host that fails to answer is no host either, and says so
+	e.probe.Status("down.example.org", 503)
+	out, err = e.r.Resolve(ctx, "down.example.org/a/b", "")
+	if err != nil || len(out.Matches) != 0 || !strings.Contains(out.Note, "failed") {
+		t.Errorf("%+v, %v", out, err)
+	}
+}
+
+func TestAHostWithAPort_IsRejected(t *testing.T) {
+	e := newEnv(t)
+	e.probe.GitLab("git.example.org:8443", "a/b")
+	for _, typed := range []string{"git.example.org:8443/a/b", "localhost:3000/a/b"} {
+		if _, err := e.r.Resolve(ctx, typed, ""); err == nil || !strings.Contains(err.Error(), "port") {
+			t.Errorf("%s: %v", typed, err)
+		}
+	}
+	if n := e.calls(); n != 0 {
+		t.Errorf("%d requests", n)
+	}
+}
+
+func TestOrgProject_RegistrySourcesComeFirstInHostOrder(t *testing.T) {
+	e := newEnv(t)
+	e.ghe("ghe.example.com")
+	e.registry["zzz-tool"] = config.RepoEntry{URI: "ghe.example.com/org/tool"}
+	e.registry["tool"] = config.RepoEntry{URI: "github.com/org/tool"}
+	e.registry["other"] = config.RepoEntry{URI: "github.com/org/other"}
+	// the lookup would find a third, which the registry's answer makes unnecessary
+	e.release("", "org/tool", "v1.0.0")
+
+	out, err := e.r.Resolve(ctx, "org/tool", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sources(out.Matches); !slices.Equal(got, []string{"github.com/org/tool", "ghe.example.com/org/tool"}) {
+		t.Errorf("matches %v, want github.com's first", got)
+	}
+	if out.Matches[0].Name != "tool" || out.Matches[1].Name != "zzz-tool" {
+		t.Errorf("each installs under its registry key: %+v", out.Matches)
+	}
+	if n := e.calls(); n != 0 {
+		t.Errorf("the registry answers with no lookup: %d requests", n)
+	}
+}
+
+func TestOrgProject_LooksUpEveryKnownHostInHostOrder(t *testing.T) {
+	e := newEnv(t)
+	e.ghe("b.example.com")
+	e.ghe("a.example.com")
+	e.release("", "org/tool", "v1.0.0")
+	e.release("a.example.com", "org/tool", "v2.0.0")
+	e.release("b.example.com", "org/tool", "v3.0.0")
+	e.release("b.example.com", "org/only-b", "v1.0.0")
+
+	out, err := e.r.Resolve(ctx, "org/tool", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"github.com/org/tool", "a.example.com/org/tool", "b.example.com/org/tool"}
+	if got := sources(out.Matches); !slices.Equal(got, want) {
+		t.Fatalf("matches %v, want %v", got, want)
+	}
+	for i, m := range out.Matches {
+		if m.Name != "tool" || m.Release == nil || m.Release.TagName != "v"+string(rune('1'+i))+".0.0" {
+			t.Errorf("match %d: %+v", i, m)
+		}
+	}
+	// gitlab.com is a known host, but GitLab is not supported yet: neither a match nor a failure
+	if status(out, "gitlab.com") != resolve.Unsupported || len(out.Failed) != 0 {
+		t.Errorf("gitlab.com: %v, failed %v", status(out, "gitlab.com"), out.Failed)
+	}
+	if got := hostsOf(out.Results); !slices.Equal(got, []string{"github.com", "gitlab.com", "a.example.com", "b.example.com"}) {
+		t.Errorf("results in host order: %v", got)
+	}
+
+	// one on a single host is one match
+	out, _ = e.r.Resolve(ctx, "org/only-b", "")
+	if got := sources(out.Matches); !slices.Equal(got, []string{"b.example.com/org/only-b"}) {
+		t.Errorf("%v", got)
+	}
+	if status(out, "github.com") != resolve.Absent {
+		t.Errorf("github.com answered not found: %v", status(out, "github.com"))
+	}
+}
+
+func TestOrgProject_NoMatchIsNoMatch(t *testing.T) {
+	e := newEnv(t)
+	e.ghe("ghe.example.com")
+	out, err := e.r.Resolve(ctx, "nobody/nothing", "")
+	if err != nil || len(out.Matches) != 0 || len(out.Failed) != 0 {
+		t.Errorf("%+v, %v", out, err)
+	}
+	if status(out, "github.com") != resolve.Absent || status(out, "ghe.example.com") != resolve.Absent {
+		t.Errorf("hosts that answered not found are absent: %+v", out.Results)
+	}
+}
+
+func TestOrgProject_AFailedHostIsFailedNotAbsent(t *testing.T) {
+	e := newEnv(t)
+	e.ghe("ghe.example.com")
+	e.release("", "org/tool", "v1.0.0")
+	e.gh.Host("ghe.example.com").Fail = func(*http.Request) (int, string) { return 502, `{"message":"bad gateway"}` }
+
+	out, err := e.r.Resolve(ctx, "org/tool", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sources(out.Matches); !slices.Equal(got, []string{"github.com/org/tool"}) {
+		t.Errorf("matches %v", got)
+	}
+	if got := hostsOf(out.Failed); !slices.Equal(got, []string{"ghe.example.com"}) || out.Failed[0].Err == nil {
+		t.Errorf("failed %v", out.Failed)
+	}
+	if status(out, "ghe.example.com") != resolve.Failed {
+		t.Errorf("status %v", status(out, "ghe.example.com"))
+	}
+	// the failed host is behind the match, so the match is still the first row
+	if ahead := out.FailedAhead(out.Matches[0]); len(ahead) != 0 {
+		t.Errorf("failed ahead of github.com: %v", ahead)
+	}
+}
+
+func TestOrgProject_AFailedHostAheadOfTheFirstMatch(t *testing.T) {
+	e := newEnv(t)
+	e.ghe("ghe.example.com")
+	e.release("ghe.example.com", "org/tool", "v1.0.0")
+	e.gh.Fail = func(r *http.Request) (int, string) {
+		if strings.HasPrefix(r.URL.Path, "/repos/org/tool") {
+			return 403, `{"message":"API rate limit exceeded"}`
+		}
+		return 0, ""
+	}
+
+	out, err := e.r.Resolve(ctx, "org/tool", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sources(out.Matches); !slices.Equal(got, []string{"ghe.example.com/org/tool"}) {
+		t.Fatalf("matches %v", got)
+	}
+	ahead := out.FailedAhead(out.Matches[0])
+	if got := hostsOf(ahead); !slices.Equal(got, []string{"github.com"}) || !provider.IsRateLimited(ahead[0].Err) {
+		t.Errorf("failed ahead %v, want the rate limited github.com", ahead)
+	}
+}
+
+func TestOrgProject_PathsOfGroupsAreNotGitHubProjects(t *testing.T) {
+	e := newEnv(t)
+	e.ghe("ghe.example.com")
+	e.manifest.Hosts["gl.example.org"] = manifest.Host{Provider: provider.GitLab}
+
+	out, err := e.r.Resolve(ctx, "group/subgroup/project", "")
+	if err != nil || len(out.Matches) != 0 {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	if n := len(e.gh.Calls()) + len(e.gh.Host("ghe.example.com").Calls()); n != 0 {
+		t.Errorf("GitHub's projects are owner/repo; a longer path needs no request to say it is not one: %d", n)
+	}
+	if status(out, "github.com") != resolve.Absent || status(out, "ghe.example.com") != resolve.Absent || status(out, "gl.example.org") != resolve.Unsupported {
+		t.Errorf("%+v", out.Results)
+	}
+}
+
+func TestOrgProject_ADottedProjectName(t *testing.T) {
+	e := newEnv(t)
+	e.release("", "vercel/next.js", "v14.0.0")
+	out, err := e.r.Resolve(ctx, "vercel/next.js", "")
+	if err != nil || len(out.Matches) != 1 || out.Matches[0].Source != "github.com/vercel/next.js" || out.Matches[0].Name != "next.js" {
+		t.Errorf("%+v, %v", out.Matches, err)
+	}
+}
+
+// a host matches when the project exists and has a release the request asks for
+func TestOrgProject_AHostMatchesOnlyWithAReleaseTheRequestAsksFor(t *testing.T) {
+	e := newEnv(t)
+	e.ghe("ghe.example.com")
+	e.release("", "org/tool", "v2.0.0")
+	e.release("ghe.example.com", "org/tool", "v1.1.0", "v1.2.0")
+
+	out, _ := e.r.Resolve(ctx, "org/tool", "1")
+	if got := sources(out.Matches); !slices.Equal(got, []string{"ghe.example.com/org/tool"}) {
+		t.Errorf("a pin of 1: %v", got)
+	}
+	if status(out, "github.com") != resolve.Absent || out.Matches[0].Release.TagName != "v1.2.0" {
+		t.Errorf("%+v", out)
+	}
+	out, _ = e.r.Resolve(ctx, "org/tool", "2.0.0")
+	if got := sources(out.Matches); !slices.Equal(got, []string{"github.com/org/tool"}) {
+		t.Errorf("an exact version: %v", got)
+	}
+}
+
+func TestFind_ListsEveryHostsResult(t *testing.T) {
+	e := newEnv(t)
+	e.ghe("ghe.example.com")
+	e.ghe("down.example.com")
+	e.release("", "org/tool", "v1.0.0")
+	e.gh.Host("down.example.com").Fail = func(*http.Request) (int, string) { return 500, "boom" }
+
+	out, err := e.r.Find(ctx, "org/tool")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]resolve.Status{}
+	for _, r := range out.Results {
+		got[r.Host] = r.Status
+	}
+	want := map[string]resolve.Status{
+		"github.com":       resolve.Found,
+		"gitlab.com":       resolve.Unsupported,
+		"ghe.example.com":  resolve.Absent,
+		"down.example.com": resolve.Failed,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("results %+v", out.Results)
+	}
+	for h, s := range want {
+		if got[h] != s {
+			t.Errorf("%s: %v, want %v", h, got[h], s)
+		}
+	}
+
+	// a registry match answers with no lookup, as it does for add
+	e.registry["tool"] = config.RepoEntry{URI: "github.com/org/tool"}
+	before := e.calls()
+	out, _ = e.r.Find(ctx, "org/tool")
+	if len(out.Matches) != 1 || len(out.Results) != 0 || e.calls() != before {
+		t.Errorf("%+v", out)
+	}
+
+	// a full path is looked at on its host alone
+	out, _ = e.r.Find(ctx, "ghe.example.com/org/tool")
+	if len(out.Results) != 1 || out.Results[0].Status != resolve.Absent {
+		t.Errorf("%+v", out.Results)
+	}
+}
+
+func TestFind_NothingIsKept(t *testing.T) {
+	e := newEnv(t)
+	e.probe.GHE("ghe.example.com", "org/tool")
+	e.release("ghe.example.com", "org/tool", "v1.0.0")
+	out, err := e.r.Find(ctx, "ghe.example.com/org/tool")
+	if err != nil || len(out.Results) != 1 || out.Results[0].Status != resolve.Found {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	if len(e.manifest.Hosts) != 0 {
+		t.Errorf("a probe during find is not kept: %v", e.manifest.Hosts)
+	}
+}

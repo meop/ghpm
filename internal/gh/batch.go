@@ -9,21 +9,10 @@ import (
 
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/ghapi"
+	"github.com/meop/ghpm/internal/parallel"
 )
 
 const batchSize = 50
-
-type BatchItem struct {
-	Key    string
-	Source string
-	Pin    config.Constraint
-}
-
-type BatchResult struct {
-	Key       string
-	LatestTag string
-	Err       error
-}
 
 type graphQLResponse struct {
 	Data   map[string]json.RawMessage `json:"data"`
@@ -62,18 +51,74 @@ type releaseField struct {
 	} `json:"nvRefs"`
 }
 
+// restWorkers bounds the REST update checks made at once
+const restWorkers = 5
+
+// BatchLatestVersions finds each item's latest tag. github.com's items go in
+// GraphQL batches when there is a token to send them with; every other item,
+// GitHub Enterprise hosts' and any with no token, is a REST lookup of its own,
+// run through a bounded pool.
 func BatchLatestVersions(ctx context.Context, items []BatchItem, cacheTTL string) []BatchResult {
 	results := make([]BatchResult, len(items))
-
-	for start := 0; start < len(items); start += batchSize {
-		end := min(start+batchSize, len(items))
-		batchResults := executeBatch(ctx, items[start:end], cacheTTL)
-		for i, r := range batchResults {
-			results[start+i] = r
+	token, _ := ghapi.Token()
+	var graphQL, rest []int
+	for i, item := range items {
+		r, err := parseSource(item.Source)
+		if err != nil {
+			results[i] = BatchResult{Key: item.Key, Err: err}
+			continue
+		}
+		if r.host == ghapi.Host && token != "" {
+			graphQL = append(graphQL, i)
+		} else {
+			rest = append(rest, i)
 		}
 	}
 
+	for start := 0; start < len(graphQL); start += batchSize {
+		idx := graphQL[start:min(start+batchSize, len(graphQL))]
+		sub := make([]BatchItem, len(idx))
+		for j, i := range idx {
+			sub[j] = items[i]
+		}
+		for j, r := range executeBatch(ctx, sub, cacheTTL) {
+			results[idx[j]] = r
+		}
+	}
+
+	tasks := make([]parallel.Task[BatchResult], len(rest))
+	for j, i := range rest {
+		tasks[j] = parallel.Task[BatchResult]{
+			Name: items[i].Key,
+			Run:  func() (BatchResult, error) { return restLatest(ctx, items[i]), nil },
+		}
+	}
+	for j, res := range parallel.Run(ctx, tasks, restWorkers) {
+		r := res.Value
+		if res.Err != nil {
+			r = BatchResult{Key: items[rest[j]].Key, Err: res.Err}
+		}
+		results[rest[j]] = r
+	}
 	return results
+}
+
+// restLatest is one item's latest tag by REST: the latest release's, or for a
+// pinned install the newest tag its pin matches.
+func restLatest(ctx context.Context, item BatchItem) BatchResult {
+	r, err := parseSource(item.Source)
+	if err != nil {
+		return BatchResult{Key: item.Key, Err: err}
+	}
+	if item.Pin.Raw == "" {
+		var rr restRelease
+		if err := r.getJSON(ctx, "releases/latest", &rr); err != nil {
+			return BatchResult{Key: item.Key, Err: err}
+		}
+		return BatchResult{Key: item.Key, LatestTag: rr.TagName}
+	}
+	tag, err := latestMatchingTag(ctx, r, item.Pin)
+	return BatchResult{Key: item.Key, LatestTag: tag, Err: err}
 }
 
 func executeBatch(ctx context.Context, items []BatchItem, cacheTTL string) []BatchResult {
@@ -83,14 +128,14 @@ func executeBatch(ctx context.Context, items []BatchItem, cacheTTL string) []Bat
 	ownerMap := make(map[string][2]string)
 
 	for i, item := range items {
-		owner, repo, err := SplitSource(item.Source)
+		r, err := parseSource(item.Source)
 		if err != nil {
 			results[i] = BatchResult{Key: item.Key, Err: err}
 			continue
 		}
 		alias := fmt.Sprintf("r%d", i)
 		aliases[i] = alias
-		ownerMap[alias] = [2]string{owner, repo}
+		ownerMap[alias] = [2]string{r.owner, r.repo}
 	}
 
 	query := buildBatchQuery(items, aliases, ownerMap)

@@ -11,7 +11,7 @@ func TestLoadManifestMissing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Repos == nil {
+	if m.Sources == nil {
 		t.Error("expected non-nil repos map")
 	}
 	if m.Extracts == nil {
@@ -25,7 +25,7 @@ func TestLoadManifestMissing(t *testing.T) {
 func TestSaveAndLoadManifest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "manifest.json")
 	m := &Manifest{
-		Repos: map[string]string{
+		Sources: map[string]string{
 			"fzf": "github.com/junegunn/fzf",
 			"bun": "github.com/oven-sh/bun",
 		},
@@ -64,8 +64,8 @@ func TestSaveAndLoadManifest(t *testing.T) {
 	if entry.Bin["fzf"] != "fzf" {
 		t.Errorf("unexpected bin: %v", entry.Bin)
 	}
-	if loaded.Repos["fzf"] != "github.com/junegunn/fzf" {
-		t.Errorf("unexpected source: %s", loaded.Repos["fzf"])
+	if loaded.Sources["fzf"] != "github.com/junegunn/fzf" {
+		t.Errorf("unexpected source: %s", loaded.Sources["fzf"])
 	}
 
 	bunEntry := loaded.Extracts["bun"]
@@ -99,7 +99,7 @@ func TestMixed_BinAndFont(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "manifest.json")
 	// A package whose overlay ships both an executable and a bundled font.
 	m := &Manifest{
-		Repos: map[string]string{"tool": "github.com/acme/tool"},
+		Sources: map[string]string{"tool": "github.com/acme/tool"},
 		Extracts: map[string]PackageEntry{
 			"tool": {Pin: "latest", Version: "1.0.0",
 				Assets: []string{"tool-linux.tar.gz"},
@@ -237,7 +237,7 @@ func TestDiscoveredFonts(t *testing.T) {
 func TestDeclinedRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "manifest.json")
 	m := &Manifest{
-		Repos: map[string]string{"codex": "github.com/openai/codex"},
+		Sources: map[string]string{"codex": "github.com/openai/codex"},
 		Extracts: map[string]PackageEntry{
 			"codex": {Pin: "latest", Version: "0.5.0",
 				Assets:       []string{"codex-windows.zip"},
@@ -268,7 +268,7 @@ func TestAtomicSave(t *testing.T) {
 	path := filepath.Join(dir, "manifest.json")
 
 	m := &Manifest{
-		Repos:    map[string]string{},
+		Sources:  map[string]string{},
 		Extracts: map[string]PackageEntry{},
 	}
 	if err := saveManifestFile(m, path); err != nil {

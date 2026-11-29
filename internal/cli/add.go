@@ -12,8 +12,8 @@ import (
 
 	"github.com/meop/ghpm/internal/asset"
 	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/gh"
 	"github.com/meop/ghpm/internal/parallel"
+	"github.com/meop/ghpm/internal/provider"
 	"github.com/meop/ghpm/internal/shim"
 	"github.com/meop/golie/manifest"
 )
@@ -72,8 +72,8 @@ type shimPlan struct {
 
 type jobWithRelease struct {
 	job     installJob
-	release gh.Release
-	chosens []gh.Asset
+	release provider.Release
+	chosens []provider.Asset
 }
 
 type installTaskResult struct {
@@ -91,8 +91,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	defer ci.close()
 	cfg := ci.cfg
 	manifest := ci.manifest
-	repos := ci.repos
-	ghClient := ci.gh
+	client := ci.client
 	dirs := ci.dirs
 
 	var resolved []jobWithRelease
@@ -102,49 +101,25 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	for _, arg := range args {
 		pkgName, ver, pinned := config.ParseVersionSuffix(arg)
 
-		var explicitSource string
-		if src, repoName, err := parseSourceArg(pkgName); err != nil {
-			printFail(cfg, "%s: %v", pkgName, err)
-			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: pkgName, reason: err.Error()})
-			continue
-		} else if src != "" {
-			explicitSource = src
-			pkgName = repoName
-		}
-
 		if pkgName == binGhpm {
 			hadErrors = true
 			failedItems = append(failedItems, refuseItself(cfg, "add", len(args) == 1)...)
 			continue
 		}
-		if explicitSource == "" {
-			if err := config.ValidateName(pkgName); err != nil {
-				printFail(cfg, "%s: %v", pkgName, err)
-				hadErrors = true
-				failedItems = append(failedItems, failedItem{name: pkgName, reason: err.Error()})
-				continue
-			}
-			// an alias is another way to say a name, never another name to install under
-			pkgName = config.CanonicalName(pkgName, manifest, repos)
+		pick, err := chooseSource(ctx, ci, pkgName, ver)
+		if err != nil {
+			printFail(cfg, "%s: %v", pkgName, err)
+			hadErrors = true
+			failedItems = append(failedItems, failedItem{name: pkgName, reason: err.Error()})
+			continue
 		}
-
-		var source string
-		if explicitSource != "" {
-			source = explicitSource
-		} else {
-			var found bool
-			source, found = config.LookupSource(pkgName, manifest, repos)
-			if !found {
-				var err error
-				source, err = config.SearchGitHub(pkgName)
-				if err != nil {
-					printFail(cfg, "%s: %v", pkgName, err)
-					hadErrors = true
-					failedItems = append(failedItems, failedItem{name: pkgName, reason: err.Error()})
-					continue
-				}
-			}
+		// an alias is another way to say a name, never another name to install under
+		pkgName = pick.name
+		source := pick.source
+		if pkgName == binGhpm {
+			hadErrors = true
+			failedItems = append(failedItems, refuseItself(cfg, "add", len(args) == 1)...)
+			continue
 		}
 
 		partialJob := installJob{name: pkgName, version: ver, pinned: pinned}
@@ -159,14 +134,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			}
 		}
 
-		owner, repo, err := gh.SplitSource(source)
-		if err != nil {
-			printFail(cfg, "%s: %v", pkgName, err)
-			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: pkgName, reason: err.Error()})
-			continue
-		}
-		rel, err := releaseFor(ctx, ghClient, owner, repo, ver)
+		rel, err := releaseOf(ctx, client, pick, ver)
 		if err != nil {
 			printFail(cfg, "%s: %v", pkgName, err)
 			hadErrors = true
@@ -214,8 +182,8 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		// score — that's exactly when a wrong auto-pick is most consequential
 		// and least likely to be noticed.
 		if ac.Chosen.Name != "" {
-			ac.Compatible = []gh.Asset{ac.Chosen}
-			ac.Chosen = gh.Asset{}
+			ac.Compatible = []provider.Asset{ac.Chosen}
+			ac.Chosen = provider.Asset{}
 		}
 		chosens, err := asset.PromptAssetsMulti(ac, r.job.name)
 		if errors.Is(err, asset.ErrSkip) {
@@ -245,7 +213,6 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	var downloads []assetDownload
 	cacheDirs := make([]string, len(ready))
 	for i, r := range ready {
-		owner, repo, _ := gh.SplitSource(r.job.source)
 		cacheDir, err := dirs.ReleaseDir(r.job.source, r.release.TagName)
 		if err != nil {
 			printFail(cfg, "%s: %v", r.job.name, err)
@@ -256,12 +223,12 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		cacheDirs[i] = cacheDir
 		for _, a := range r.chosens {
 			downloads = append(downloads, assetDownload{
-				pkgIdx: i, owner: owner, repo: repo, tagName: r.release.DownloadTag(),
+				pkgIdx: i, source: r.job.source, tagName: r.release.DownloadTag(),
 				cacheDir: cacheDir, displayName: r.job.name, asset: a,
 			})
 		}
 	}
-	downloadErrs := downloadAllAssets(ctx, ghClient, downloads, cfg.NumParallel)
+	downloadErrs := downloadAllAssets(ctx, client, downloads, cfg.NumParallel)
 
 	installTasks := make([]parallel.Task[installTaskResult], 0, len(ready))
 	for i, r := range ready {
@@ -468,7 +435,8 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			rollbackPkg(cfg, jrn, p.jobName)
 			continue
 		}
-		manifest.Repos[p.jobName] = p.source
+		manifest.Sources[p.jobName] = p.source
+		ci.hosts.Remember(manifest, hostOf(p.source))
 		manifest.Extracts[p.key] = config.PackageEntry{
 			Pin:          p.pin,
 			Version:      p.version,
@@ -554,20 +522,4 @@ func applyShimPlan(
 		}
 	}
 	return installedBin, installedFont, failed, failReason
-}
-
-func parseSourceArg(name string) (source, repoName string, err error) {
-	if !strings.Contains(name, "/") {
-		return "", "", nil
-	}
-	src := name
-	firstSegment := src[:strings.Index(src, "/")]
-	if !strings.Contains(firstSegment, ".") {
-		src = "github.com/" + src
-	}
-	_, repo, splitErr := gh.SplitSource(src)
-	if splitErr != nil {
-		return "", "", fmt.Errorf("invalid source %q: must be org/repo or host/org/repo", name)
-	}
-	return src, repo, nil
 }

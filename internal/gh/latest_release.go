@@ -38,7 +38,7 @@ func releaseStreamRank(rel Release) int {
 // fetched again to retain the full asset data that gh release list omits, via
 // viewRelease rather than getReleaseView so that GetLatestRelease stays the one
 // place a latest-release lookup resolves a pointer.
-func selectLatestRelease(ctx context.Context, owner, repo string, current Release) (Release, error) {
+func selectLatestRelease(ctx context.Context, r repoRef, current Release) (Release, error) {
 	// A normal v<semver> release is already our highest-priority stream. For
 	// unknown styles, retain GitHub's choice instead of adding a list call just
 	// to speculate. Only lower-priority recognised streams need disambiguation.
@@ -46,7 +46,7 @@ func selectLatestRelease(ctx context.Context, owner, repo string, current Releas
 		return current, nil
 	}
 
-	releases, err := ListReleases(ctx, owner, repo)
+	releases, err := listReleases(ctx, r, 200)
 	if err != nil {
 		return Release{}, err
 	}
@@ -65,5 +65,5 @@ func selectLatestRelease(ctx context.Context, owner, repo string, current Releas
 	if best == "" || best == current.TagName {
 		return current, nil
 	}
-	return viewRelease(ctx, owner, repo, best)
+	return viewRelease(ctx, r, best)
 }

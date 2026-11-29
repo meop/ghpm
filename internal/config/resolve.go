@@ -5,12 +5,10 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -19,7 +17,6 @@ import (
 	"github.com/meop/ghpm/internal/parallel"
 	"github.com/meop/ghpm/internal/store"
 	"github.com/meop/golie/manifest"
-	"github.com/meop/golie/ui"
 )
 
 // RepoEntry is one registry entry: where a package lives, a one-sentence
@@ -286,7 +283,7 @@ var builtinRepos = map[string]string{
 // alias two entries both claim resolves the same way on every run.
 func CanonicalName(name string, manifest *Manifest, repos map[string]RepoEntry) string {
 	if manifest != nil {
-		if _, ok := manifest.Repos[name]; ok {
+		if _, ok := manifest.Sources[name]; ok {
 			return name
 		}
 	}
@@ -302,7 +299,7 @@ func CanonicalName(name string, manifest *Manifest, repos map[string]RepoEntry) 
 	}
 	sort.Strings(keys)
 	if manifest != nil {
-		for k := range manifest.Repos {
+		for k := range manifest.Sources {
 			if SameName(k, name) {
 				return k
 			}
@@ -323,154 +320,29 @@ func CanonicalName(name string, manifest *Manifest, repos map[string]RepoEntry) 
 	return name
 }
 
-// LookupSource resolves a name from non-interactive sources only.
-// Returns the source and true if found; empty string and false if not.
+// LookupSource is the source of a bare name, from what is installed, the
+// built-in names and the registry, and never from a lookup on a host. It is
+// the whole of what a bare name resolves by: a name outside these is the
+// user's to give as org/project or host/org/project.
 func LookupSource(name string, manifest *Manifest, repos map[string]RepoEntry) (string, bool) {
-	if src, ok := manifest.Repos[name]; ok {
-		return src, true
+	if manifest != nil {
+		if src, ok := manifest.Sources[name]; ok {
+			return src, true
+		}
 	}
 	if src, ok := builtinRepos[name]; ok {
 		return src, true
 	}
 	if repos != nil {
 		if entry, ok := repos[name]; ok && entry.URI != "" {
-			return normalizeSource(entry.URI), true
+			return entry.URI, true
 		}
 	}
 	return "", false
 }
 
-// ResolveSource resolves a simple name to a full GitHub URI (github.com/owner/repo).
-// Resolution order: manifest repos → builtin repos → user repos → gh search fallback.
-// name must have already been validated by ValidateName.
-func ResolveSource(name, version string, manifest *Manifest, repos map[string]RepoEntry) (string, error) {
-	if src, found := LookupSource(name, manifest, repos); found {
-		return src, nil
-	}
-	return SearchGitHub(name)
-}
-
-type RepoHit struct {
-	FullName string `json:"fullName"`
-	Descr    string `json:"description"`
-}
-
-// GitHub's search ranks by relevance and decides for itself what a term means,
-// so its answer is only ever a set of candidates: the two rules every other
-// name goes through (SameName, WordStartsWith) decide which of them count. More
-// is fetched than is shown, since most of what comes back is dropped.
-const (
-	searchFetch = 50
-	searchShow  = 10
-)
-
-// searchRepos asks GitHub's repository search for term, looked for in the
-// given fields of a repository (name, description). It is the deeper search,
-// the one past the registry: GitHub is asked only about a name nothing in
-// repo.toml answered to.
-func searchRepos(term, in string) ([]RepoHit, error) {
-	var res struct {
-		Items []struct {
-			FullName    string `json:"full_name"`
-			Description string `json:"description"`
-		} `json:"items"`
-	}
-	q := url.Values{"q": {term + " in:" + in}, "per_page": {strconv.Itoa(searchFetch)}}
-	if err := ghapi.GetJSON(context.Background(), "search/repositories?"+q.Encode(), &res); err != nil {
-		return nil, fmt.Errorf("searching GitHub: %w", err)
-	}
-	hits := make([]RepoHit, len(res.Items))
-	for i, it := range res.Items {
-		hits[i] = RepoHit{FullName: it.FullName, Descr: it.Description}
-	}
-	return hits, nil
-}
-
-// HitsNamed keeps the repos whose own name is the term, whoever owns them: an
-// acting command's question (SameName), put to GitHub's answer. "fzf" keeps
-// junegunn/fzf and never junegunn/fzf.vim.
-func HitsNamed(hits []RepoHit, name string) []RepoHit {
-	return keepHits(hits, func(h RepoHit) bool {
-		_, repo, _ := strings.Cut(h.FullName, "/")
-		return SameName(repo, name)
-	})
-}
-
-// HitsFound keeps the repos the term starts a word of, in owner/repo or in the
-// description: a reading command's question (WordStartsWith), put to GitHub's
-// answer.
-func HitsFound(hits []RepoHit, term string) []RepoHit {
-	return keepHits(hits, func(h RepoHit) bool {
-		return WordStartsWith(h.FullName, term) || WordStartsWith(h.Descr, term)
-	})
-}
-
-func keepHits(hits []RepoHit, keep func(RepoHit) bool) []RepoHit {
-	var kept []RepoHit
-	for _, h := range hits {
-		if keep(h) && len(kept) < searchShow {
-			kept = append(kept, h)
-		}
-	}
-	return kept
-}
-
-// SearchReposNamed is add's and info's deeper search: the repos on GitHub named
-// exactly this. An acting command takes a name whole from the registry, and
-// takes it whole from GitHub too, so a vague term is find's to narrow.
-func SearchReposNamed(name string) ([]RepoHit, error) {
-	hits, err := searchRepos(name, "name")
-	if err != nil {
-		return nil, err
-	}
-	named := HitsNamed(hits, name)
-	if len(named) == 0 {
-		return nil, fmt.Errorf("no github repo named %q — ghpm find %s looks wider", name, name)
-	}
-	return named, nil
-}
-
-// SearchReposFound is find's deeper search: the repos on GitHub the term starts
-// a word of, by name or description. None is an answer, not an error.
-func SearchReposFound(term string) ([]RepoHit, error) {
-	hits, err := searchRepos(term, "name,description")
-	if err != nil {
-		return nil, err
-	}
-	return HitsFound(hits, term), nil
-}
-
-// SearchGitHub runs SearchReposNamed and prompts the user to pick a result:
-// the name was exact, and the pick says whose repo of that name is meant.
-// With nobody to ask, an unknown name is simply not found: picking a repo out
-// of a search on a script's behalf is how `info <typo>` ends up reporting on
-// somebody else's project.
-func SearchGitHub(name string) (string, error) {
-	if !ui.Interactive() {
-		return "", fmt.Errorf("not found: %q", name)
-	}
-	repos, err := SearchReposNamed(name)
-	if err != nil {
-		return "", err
-	}
-
-	names := make([]string, len(repos))
-	for i, r := range repos {
-		names[i] = r.FullName
-	}
-	return ui.Prompt(func() (string, error) {
-		ui.Menu("", "repo search results:", names)
-		idx, err := ui.ReadSingle("select a repo")
-		if err != nil || idx < 1 || idx > len(repos) {
-			return "", fmt.Errorf("skipped")
-		}
-		return "github.com/" + repos[idx-1].FullName, nil
-	})
-}
-
-func normalizeSource(s string) string {
-	if strings.HasPrefix(s, "github.com/") {
-		return s
-	}
-	return "github.com/" + s
-}
+// RegistryHosts is the registry's [host] tables: each host the registry says
+// a provider of, as host to provider name. The registry files do not carry
+// them yet, so for now it says nothing; host lookup asks it all the same, so
+// the schema change needs no change there.
+func RegistryHosts() (map[string]string, error) { return nil, nil }

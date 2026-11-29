@@ -37,7 +37,7 @@ func TestRunUninstall_RemovesFromManifest(t *testing.T) {
 	defer func() { yes = false }()
 
 	writeManifest(t, &config.Manifest{
-		Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0"}},
 	})
 
@@ -52,7 +52,7 @@ func TestRunUninstall_RemovesFromManifest(t *testing.T) {
 	if _, ok := m.Extracts["fzf"]; ok {
 		t.Error("fzf still in manifest extracts")
 	}
-	if _, ok := m.Repos["fzf"]; ok {
+	if _, ok := m.Sources["fzf"]; ok {
 		t.Error("fzf still in manifest repos")
 	}
 }
@@ -63,7 +63,7 @@ func TestRunUninstall_KeepsRepoWhenOtherVersionExists(t *testing.T) {
 	defer func() { yes = false }()
 
 	writeManifest(t, &config.Manifest{
-		Repos: map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources: map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{
 			"fzf":        {Version: "0.58.0"},
 			"fzf@0.57.0": {Version: "0.57.0"},
@@ -81,7 +81,7 @@ func TestRunUninstall_KeepsRepoWhenOtherVersionExists(t *testing.T) {
 	if _, ok := m.Extracts["fzf"]; ok {
 		t.Error("fzf still in extracts")
 	}
-	if _, ok := m.Repos["fzf"]; !ok {
+	if _, ok := m.Sources["fzf"]; !ok {
 		t.Error("fzf removed from repos but fzf@0.57.0 is still installed")
 	}
 }
@@ -92,7 +92,7 @@ func TestRunRemove_AggregateNotPerItem(t *testing.T) {
 	defer func() { yes = false }()
 
 	writeManifest(t, &config.Manifest{
-		Repos: map[string]string{
+		Sources: map[string]string{
 			"fzf": "github.com/junegunn/fzf",
 			"rg":  "github.com/BurntSushi/ripgrep",
 		},
@@ -122,7 +122,7 @@ func TestRunRemove_AggregateNotPerItem(t *testing.T) {
 func TestRunRemove_DryRunShowsGateTable(t *testing.T) {
 	withHome(t)
 	writeManifest(t, &config.Manifest{
-		Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0"}},
 	})
 
@@ -166,7 +166,7 @@ func TestRunUninstall_RefusesGhpmItself(t *testing.T) {
 	yes = true
 	defer func() { yes = false }()
 	writeManifest(t, &config.Manifest{
-		Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0"}},
 	})
 

@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/gh"
+	"github.com/meop/ghpm/internal/provider"
 	"github.com/meop/golie/ui"
 	"github.com/meop/golie/vers"
 )
@@ -485,13 +485,13 @@ func hasUnknownExt(lower string) bool {
 }
 
 type AssetCandidates struct {
-	Chosen     gh.Asset
-	Compatible []gh.Asset
-	Hidden     []gh.Asset
-	All        []gh.Asset
+	Chosen     provider.Asset
+	Compatible []provider.Asset
+	Hidden     []provider.Asset
+	All        []provider.Asset
 }
 
-func SelectAssetAuto(assets []gh.Asset, cfg *config.Settings, hint, pkgName string) (AssetCandidates, error) {
+func SelectAssetAuto(assets []provider.Asset, cfg *config.Settings, hint, pkgName string) (AssetCandidates, error) {
 	if len(assets) == 0 {
 		return AssetCandidates{}, ErrNoCompatibleAsset
 	}
@@ -516,7 +516,7 @@ func SelectAssetAuto(assets []gh.Asset, cfg *config.Settings, hint, pkgName stri
 	// "x86_64") outscore the real binary outright — worse than just tying it,
 	// since the real binary would then be excluded from the list entirely.
 	type candidateScore struct {
-		asset       gh.Asset
+		asset       provider.Asset
 		active      int
 		other       int
 		aliasWeight int
@@ -648,11 +648,11 @@ func SelectAssetAuto(assets []gh.Asset, cfg *config.Settings, hint, pkgName stri
 		return strings.Compare(stripAssetExt(a.asset.Name), stripAssetExt(b.asset.Name))
 	})
 
-	var shortAssets []gh.Asset
+	var shortAssets []provider.Asset
 	for _, c := range short {
 		shortAssets = append(shortAssets, c.asset)
 	}
-	var hiddenAssets []gh.Asset
+	var hiddenAssets []provider.Asset
 	for _, c := range hidden {
 		hiddenAssets = append(hiddenAssets, c.asset)
 	}
@@ -660,19 +660,19 @@ func SelectAssetAuto(assets []gh.Asset, cfg *config.Settings, hint, pkgName stri
 	return AssetCandidates{Compatible: shortAssets, Hidden: hiddenAssets, All: candidates}, nil
 }
 
-func PromptFromCandidates(ac AssetCandidates, label string) (gh.Asset, error) {
+func PromptFromCandidates(ac AssetCandidates, label string) (provider.Asset, error) {
 	if ac.Chosen.Name != "" {
 		return ac.Chosen, nil
 	}
 	// The Prompt bracket spans the whole interaction, including any show-more
 	// expansion, so the inner helpers render + read without their own Break.
-	return ui.Prompt(func() (gh.Asset, error) {
+	return ui.Prompt(func() (provider.Asset, error) {
 		return promptWithShowMore(ac.Compatible, ac.Hidden, label)
 	})
 }
 
 // assetItems formats release assets as menu item bodies for ui.Menu.
-func assetItems(assets []gh.Asset) []string {
+func assetItems(assets []provider.Asset) []string {
 	items := make([]string, len(assets))
 	for i, a := range assets {
 		items[i] = fmt.Sprintf("%s (%d bytes)", a.Name, a.Size)
@@ -680,7 +680,7 @@ func assetItems(assets []gh.Asset) []string {
 	return items
 }
 
-func promptWithShowMore(compatible, hidden []gh.Asset, label string) (gh.Asset, error) {
+func promptWithShowMore(compatible, hidden []provider.Asset, label string) (provider.Asset, error) {
 	items := assetItems(compatible)
 	showMoreIdx := -1
 	if len(hidden) > 0 {
@@ -690,41 +690,41 @@ func promptWithShowMore(compatible, hidden []gh.Asset, label string) (gh.Asset, 
 	ui.Menu(label, "choose asset:", items)
 	idx, err := readSingle()
 	if err != nil {
-		return gh.Asset{}, err
+		return provider.Asset{}, err
 	}
 	if showMoreIdx > 0 && idx == showMoreIdx {
 		return PromptSelect("choose asset:", append(compatible, hidden...), label)
 	}
 	if idx < 1 || idx > len(compatible) {
-		return gh.Asset{}, fmt.Errorf("invalid selection")
+		return provider.Asset{}, fmt.Errorf("invalid selection")
 	}
 	return compatible[idx-1], nil
 }
 
-func PromptSelect(msg string, assets []gh.Asset, label string) (gh.Asset, error) {
+func PromptSelect(msg string, assets []provider.Asset, label string) (provider.Asset, error) {
 	ui.Menu(label, msg, assetItems(assets))
 	idx, err := readSingle()
 	if err != nil {
-		return gh.Asset{}, err
+		return provider.Asset{}, err
 	}
 	if idx < 1 || idx > len(assets) {
-		return gh.Asset{}, fmt.Errorf("invalid selection")
+		return provider.Asset{}, fmt.Errorf("invalid selection")
 	}
 	return assets[idx-1], nil
 }
 
 // PromptAssetsMulti returns the auto-chosen asset (if unambiguous) or lets the
 // user pick one or more from the candidate list.
-func PromptAssetsMulti(ac AssetCandidates, label string) ([]gh.Asset, error) {
+func PromptAssetsMulti(ac AssetCandidates, label string) ([]provider.Asset, error) {
 	if ac.Chosen.Name != "" {
-		return []gh.Asset{ac.Chosen}, nil
+		return []provider.Asset{ac.Chosen}, nil
 	}
-	return ui.Prompt(func() ([]gh.Asset, error) {
+	return ui.Prompt(func() ([]provider.Asset, error) {
 		return promptMultiWithShowMore(ac.Compatible, ac.Hidden, label)
 	})
 }
 
-func promptMultiWithShowMore(compatible, hidden []gh.Asset, label string) ([]gh.Asset, error) {
+func promptMultiWithShowMore(compatible, hidden []provider.Asset, label string) ([]provider.Asset, error) {
 	items := assetItems(compatible)
 	showMoreIdx := -1
 	if len(hidden) > 0 {
@@ -746,7 +746,7 @@ func promptMultiWithShowMore(compatible, hidden []gh.Asset, label string) ([]gh.
 			return promptMultiAll(append(compatible, hidden...), label)
 		}
 	}
-	var selected []gh.Asset
+	var selected []provider.Asset
 	for _, idx := range indices {
 		if idx >= 1 && idx <= len(compatible) {
 			selected = append(selected, compatible[idx-1])
@@ -758,13 +758,13 @@ func promptMultiWithShowMore(compatible, hidden []gh.Asset, label string) ([]gh.
 	return selected, nil
 }
 
-func promptMultiAll(all []gh.Asset, label string) ([]gh.Asset, error) {
+func promptMultiAll(all []provider.Asset, label string) ([]provider.Asset, error) {
 	ui.Menu(label, "choose asset(s):", assetItems(all))
 	indices, err := readMultiFirst(len(all))
 	if err != nil {
 		return nil, err
 	}
-	var selected []gh.Asset
+	var selected []provider.Asset
 	for _, idx := range indices {
 		selected = append(selected, all[idx-1])
 	}
@@ -777,17 +777,17 @@ func promptMultiAll(all []gh.Asset, label string) ([]gh.Asset, error) {
 // same asset was found in the new release, so callers re-resolving a prior
 // selection can distinguish "carried over unchanged" from "had to guess".
 // Returns ok=false when the hint matches zero or multiple assets.
-func ResolveByHint(assets []gh.Asset, hint, newVersion string) (gh.Asset, bool) {
+func ResolveByHint(assets []provider.Asset, hint, newVersion string) (provider.Asset, bool) {
 	return matchByHint(assets, hint, newVersion)
 }
 
-func matchByHint(candidates []gh.Asset, hint, newVersion string) (gh.Asset, bool) {
+func matchByHint(candidates []provider.Asset, hint, newVersion string) (provider.Asset, bool) {
 	hintTokens := Tokenize(hint)
 	if len(hintTokens) == 0 {
-		return gh.Asset{}, false
+		return provider.Asset{}, false
 	}
 
-	var match gh.Asset
+	var match provider.Asset
 	matchCount := 0
 	for _, a := range candidates {
 		if tokensMatch(hintTokens, Tokenize(a.Name), newVersion) {
@@ -798,7 +798,7 @@ func matchByHint(candidates []gh.Asset, hint, newVersion string) (gh.Asset, bool
 	if matchCount == 1 {
 		return match, true
 	}
-	return gh.Asset{}, false
+	return provider.Asset{}, false
 }
 
 // tokensMatch reports whether a and b are the same tokens, order-independent,

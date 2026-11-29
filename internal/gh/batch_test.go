@@ -3,6 +3,7 @@ package gh
 import (
 	"context"
 	"encoding/json"
+	"github.com/meop/ghpm/internal/fakegh"
 	"strings"
 	"testing"
 
@@ -201,7 +202,7 @@ func TestExtractTag_NoLatestRelease(t *testing.T) {
 // Source doesn't take the whole batch down — it fails on its own, and other
 // items are still queried and resolved normally.
 func TestExecuteBatch_InvalidSourceSkipped(t *testing.T) {
-	fakeGraphQL(t, 200, `{"data":{"r1":{"latestRelease":{"tagName":"v1.0.0"}}}}`)
+	fakeGraphQL(t, 200, `{"data":{"r0":{"latestRelease":{"tagName":"v1.0.0"}}}}`)
 
 	items := []BatchItem{
 		{Key: "bad", Source: "not-a-valid-source"},
@@ -346,5 +347,41 @@ func TestExtractTag_PinnedKeepsAPrefixedLatestStream(t *testing.T) {
 	}
 	if tag != "bun-v1.3.13" {
 		t.Errorf("got %q, want bun-v1.3.13", tag)
+	}
+}
+
+// GraphQL is github.com's, and needs a token to send: an Enterprise host's items are
+// REST lookups, each its own, whatever token there is
+func TestBatchLatestVersions_RESTForEnterpriseHostsAndGraphQLForGitHub(t *testing.T) {
+	s := fakeAPI(t)
+	s.GraphQL = func(string) (int, string) {
+		return 200, `{"data":{"r0":{"latestRelease":{"tagName":"v9.0.0"}}}}`
+	}
+	ghe := s.Host("ghe.example.com")
+	for _, tag := range []string{"v2.9.0", "v3.0.0", "v3.1.0"} {
+		ghe.AddRelease("org/tool", fakegh.Release{Tag: tag})
+	}
+	pin, _ := config.ParseConstraint("3.0")
+	items := []BatchItem{
+		{Key: "ghe", Source: "ghe.example.com/org/tool"},
+		{Key: "gh", Source: "github.com/o/r"},
+		{Key: "ghe@3.0", Source: "ghe.example.com/org/tool", Pin: pin},
+		{Key: "gone", Source: "ghe.example.com/org/gone"},
+	}
+	res := BatchLatestVersions(context.Background(), items, "")
+	if res[0].Err != nil || res[0].LatestTag != "v3.1.0" {
+		t.Errorf("ghe: %+v", res[0])
+	}
+	if res[1].Err != nil || res[1].LatestTag != "v9.0.0" {
+		t.Errorf("github.com goes in the GraphQL batch, alone in it: %+v", res[1])
+	}
+	if res[2].Err != nil || res[2].LatestTag != "v3.0.0" {
+		t.Errorf("a pin on an Enterprise host: %+v", res[2])
+	}
+	if res[3].Err == nil {
+		t.Error("a missing project fails on its own")
+	}
+	if len(ghe.Auth) != 0 {
+		t.Errorf("a token was sent to the Enterprise host: %v", ghe.Auth)
 	}
 }

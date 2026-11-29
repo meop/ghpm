@@ -83,43 +83,71 @@ itself enough to publish a real public release within about a minute.
 - `docs/asset-variants.md` — why asset selection orders toolchain variants as it does (`msvc` before `gnu` on Windows,
   `gnu` before `musl` on Linux, `gnullvm` as a `gnu` spelling); update it when `toolPrefs` or `toolSpellings` changes
 - `internal/cli/` — subcommands; `helpers.go` has shared shim-naming and confirm logic
-- `internal/config/` — manifest (JSON), settings (`config.toml`), repo map (`repo.toml`, one `[name]` section per
-  package with `uri`, `descr` and optional `aliases`; `parseRepoTable` refuses any other key or shape, since the
-  registry and ghpm change together), name resolution (`CanonicalName`, `LookupSource`), the two name-matching
-  primitives (`match.go`: `SameName`, `WordStartsWith`), semver, file locking
-- `internal/gh/` — releases: listing, picking, fetching and downloading them, through `internal/ghapi`.
-  `latest_release.go` chooses a concurrent release stream generically: ordinary `v<semver>` tags rank above
-  `<name>-v<semver>`, which rank above `b<number>` build tags; unknown styles retain GitHub's default release. A batch
-  major/minor pin (`extractTag`) takes, among the tags it matches, those with the prefix of the repo's latest release,
-  as an exact pin does (`tagForVersion`), so a fork's own `<name>-v<semver>` releases win over its upstream's copied
-  `v<semver>` tags, and a second product's tags (`dua-core-v`) don't outbid the main stream. `pointer.go`: a release
-  whose one asset is a known pointer filename (`pointerAssetNames`, e.g. llama.cpp's `nightly-tag.txt`) gets its Assets
-  swapped for the release the file's content names, and records that release's tag as `AssetTag`. `TagName` stays the
-  outer tag — the version the user sees and the manifest stores — while `Release.DownloadTag()` returns where the assets
-  actually live, so every download and asset-name hint match keys off the latter.
+- `internal/config/` — manifest (JSON; golie's: `Sources`, `Extracts` and `Hosts`), settings (`config.toml`), repo map
+  (`repo.toml`, one `[name]` section per package with `uri`, `descr` and optional `aliases`; `parseRepoTable` refuses
+  any other key or shape, since the registry and ghpm change together), bare-name resolution (`CanonicalName`,
+  `LookupSource`; `RegistryHosts` is the hook for the registry's `[host]` tables, empty until the registry carries
+  them), the two name-matching primitives (`match.go`: `SameName`, `WordStartsWith`), semver, file locking
+- `internal/provider/` — what ghpm asks of a release host, in **full sources** (`github.com/sharkdp/bat`,
+  `gitlab.com/group/subgroup/project`; `SplitSource` gives host and path, a path of two or more components). The
+  `Provider` interface and the shared `Release`, `Asset`, `BatchItem` and `BatchResult` types; `ReleaseFor` (the release
+  a version asks of a source); the errors a lookup is read by (`ErrNotFound` and `ErrNoMatch` are _absent_, see
+  `Absent`; a rate limit or any other is the host _failing_). `hosts.go`: `Hosts` answers which provider a host speaks,
+  in this order — built in (`github.com` is GitHub, `gitlab.com` is GitLab), registry `[host]`, manifest `host`, then a
+  **probe** (anonymous: GitLab's `GET /api/v4/projects/<url-encoded path>`, then GitHub Enterprise's `GET
+  /api/v3/repos/<path>`, or `api.<tenant>.ghe.com` for a GHE.com tenant; `ProbeClient` is the injectable HTTP client).
+  The first three are a **known host**; `Order()` is the fixed host order (`github.com`, `gitlab.com`, then the others
+  by name) that decides only a pick's rows and what `-y` takes. A probe lasts for the run; `Remember` copies it into the
+  manifest's `host` map only for a host something was just installed from, and never for a built-in or registry host. A
+  host with a port is turned away (`ValidHost`). `router.go`: `Router` is the one `Provider` the commands hold; it sends
+  each call to the provider its source's host speaks, and a batch to each provider in one call.
+- `internal/resolve/` — what a typed name means, shared by `add`, `info`, `download` and `find` (rules under **Name
+  matching**): `Resolver.Resolve` gives an `Outcome` (matches in host order, the hosts that failed, every host's
+  `HostResult`); `Resolver.Find` is the same for a reading command.
+- `internal/gitlab/` — the GitLab provider, a stub for now: every call answers that GitLab is not yet supported
+  (`provider.ErrNotSupported`), which a lookup reads as neither a match nor a failure.
+- `internal/gh/` — the GitHub provider (`GitHub`, for github.com and GitHub Enterprise hosts): listing, picking,
+  fetching and downloading releases, through `internal/ghapi`. A source is `host/owner/repo` and the host picks the API.
+  A batch of update checks goes to GraphQL for github.com when there is a token, and otherwise, and for every other
+  host, to one REST lookup per item through a bounded pool (`restWorkers`). `latest_release.go` chooses a concurrent
+  release stream generically: ordinary `v<semver>` tags rank above `<name>-v<semver>`, which rank above `b<number>`
+  build tags; unknown styles retain GitHub's default release. A batch major/minor pin (`extractTag`) takes, among the
+  tags it matches, those with the prefix of the repo's latest release, as an exact pin does (`tagForVersion`), so a
+  fork's own `<name>-v<semver>` releases win over its upstream's copied `v<semver>` tags, and a second product's tags
+  (`dua-core-v`) don't outbid the main stream. `pointer.go`: a release whose one asset is a known pointer filename
+  (`pointerAssetNames`, e.g. llama.cpp's `nightly-tag.txt`) gets its Assets swapped for the release the file's content
+  names, and records that release's tag as `AssetTag`. `TagName` stays the outer tag — the version the user sees and the
+  manifest stores — while `Release.DownloadTag()` returns where the assets actually live, so every download and
+  asset-name hint match keys off the latter.
 - `internal/ghapi/` — every request to GitHub's API, through go-gh's HTTP client (`github.com/cli/go-gh/v2/pkg/api`),
-  never the `gh` binary and never gh's config: `Host`, `APIHost`, `AuthToken` and `Transport` are always given, so go-gh
-  resolves nothing from gh's own files. The token is `GH_TOKEN`, then `GITHUB_TOKEN`, then `~/.ghpm/token`
-  (`store.TokenFile`, written 0600 by rename). `Do` retries exactly once when there is no token or GitHub answers 401 —
-  asking a terminal for a new one, under a mutex so parallel requests ask once, and keeping it — rather than checking
-  auth before every call; without a terminal, or with the token from the environment, the error says how to give one.
-  GraphQL answers are cached for `cache_ttl` under `~/.ghpm/cache` (`store.HTTPCacheDir`), keyed by token. Asset
-  downloads go through the asset's API URL with `Accept: application/octet-stream`; the storage redirect is followed
-  without the token, since go-gh adds it only for GitHub's own hosts. Errors are `ErrAuthFailed` (401), `ErrRateLimited`
-  (429, or 403 with the rate limit spent), `ErrNotFound` (404), or the status and GitHub's message.
-- `internal/fakegh/` — a fake GitHub API on `httptest` for tests: releases and assets, repo files, search and GraphQL,
-  answered from what the test sets, with `Fail` to inject an error. `New` points `ghapi` at it with a token in
-  `GH_TOKEN`.
+  never the `gh` binary and never gh's config. The `...For(host)` calls go to a host's API (`APIBase`: github.com's, a
+  GHE.com tenant's, or `<host>/api/v3`), and only github.com's carries ghpm's token: any other host is asked anonymously
+  by a client that sends none, since a token goes to the host it was made for and no other. For github.com: `Host`,
+  `APIHost`, `AuthToken` and `Transport` are always given, so go-gh resolves nothing from gh's own files. The token is
+  `GH_TOKEN`, then `GITHUB_TOKEN`, then `~/.ghpm/token` (`store.TokenFile`, written 0600 by rename). `Do` retries
+  exactly once when there is no token or GitHub answers 401 — asking a terminal for a new one, under a mutex so parallel
+  requests ask once, and keeping it — rather than checking auth before every call; without a terminal, or with the token
+  from the environment, the error says how to give one. GraphQL answers are cached for `cache_ttl` under `~/.ghpm/cache`
+  (`store.HTTPCacheDir`), keyed by token. Asset downloads go through the asset's API URL with `Accept:
+  application/octet-stream`; the storage redirect is followed without the token, since go-gh adds it only for GitHub's
+  own hosts. Errors are `ErrAuthFailed` (401), `ErrRateLimited` (429, or 403 with the rate limit spent), `ErrNotFound`
+  (404), or the status and GitHub's message.
+- `internal/fakegh/` — a fake GitHub API on `httptest` for tests: releases and assets, repo files and GraphQL, answered
+  from what the test sets, with `Fail` to inject an error. `New` points `ghapi` at it with a token in `GH_TOKEN`.
+  `Host(name)` is a GitHub Enterprise host on the same server, with its own releases, calls and `Fail`; it takes no
+  token, and records any `Authorization` it is sent in `Auth`, which a test asserts empty. `Probe` stands in for the
+  hosts a provider probe asks (`GitLab`, `GHE`, `Up`, `Status`; a host it was not told of does not answer): install
+  `Probe.Client()` as `provider.ProbeClient`.
 - `internal/asset/` — asset scoring/selection, extraction, binary/font discovery, name conflict resolution; `prompt.go`
   has shared selection-read helpers
 - `golie/ui` (not in this repo; see **golie** below) — the single sink for all console output and prompts (deferred
   separators, styled lines, tables, confirm/select reads, `ErrSkip` sentinel). Imports no other internal package; color
-  is injected via `SetColorResolver`. `Interactive()` gates anything that would otherwise prompt (e.g.
-  `config.SearchGitHub`) on there being someone to answer — an isatty check on stdin by default, but overridable both
-  ways: `SetInput` (tests) forces it true, the root `--non-interactive` flag forces it false. The flag exists because
-  isatty alone can't distinguish a human running ghpm directly from a script shelling out to ghpm from inside its own
-  interactive terminal — the child inherits that tty on stdin either way. `ReadSecret` (`golang.org/x/term`) reads one
-  line without echoing it — for a token
+  is injected via `SetColorResolver`. `Interactive()` gates anything that would otherwise prompt (e.g. the numbered pick
+  between several matching hosts) on there being someone to answer — an isatty check on stdin by default, but
+  overridable both ways: `SetInput` (tests) forces it true, the root `--non-interactive` flag forces it false. The flag
+  exists because isatty alone can't distinguish a human running ghpm directly from a script shelling out to ghpm from
+  inside its own interactive terminal — the child inherits that tty on stdin either way. `ReadSecret`
+  (`golang.org/x/term`) reads one line without echoing it — for a token
 - `internal/shim/` — where ghpm's shims live and what they may point at (bin, `vendor/wedge`, and the extract dir that
   marks a shim as ghpm's own); the stamping, and the guard that leaves a foreign file alone, are `golie/shim`
 - `internal/store/` — `~/.ghpm/` path helpers; `BinDir` is what goes on PATH (ghpm itself plus package shims);
@@ -176,25 +204,25 @@ confirm, the bail point) → _minimal details after_ (per-package child lines + 
 happened" summary table — the gate plus the child lines and `✓` count already show the work completed. At most two
 tables per op, and the second appears only when a second decision round is actually needed (e.g. `add`'s shim gate,
 skipped when a package has nothing to create). All prompting follows the first gate, so a command never opens cold with
-a prompt; the lone exception is `add`'s `SearchGitHub`, which resolves _which_ project an unknown name means before
-anything can be tabulated. The gate itself (preview table → dry-run bail → confirm) is the shared `gate()` helper in
-`table.go` — all four commands route through it rather than hand-rolling the table+confirm. **The `✓ N` completion line
-always has a `✗ M failed` counterpart when anything failed** — a real report was one package's shim create failing
-mid-run for an unrelated reason (a locked binary from a running process) while everything else installed fine, and the
-run ended with only the `✓` line: no signal, several screens after the inline `✗ pkg: reason` line that had already
-scrolled by, that anything was wrong. This is a normal build-tool/compiler pattern, not the close-proximity duplication
-the app avoids elsewhere (see `internal/cli/upgrade.go`'s dropped "found asset" line, git history) — that was two
-adjacent lines naming the same subject back to back; an inline `✗` at the moment of failure and a closing report screens
-later serve different purposes (live feedback vs. an end-of-run summary you don't have to scroll for) and both stay.
-Every command threads one `failedItems []failedItem` (`{name, reason}`, `internal/cli/helpers.go`) through its whole run
-alongside the existing inline `printFail` calls — same `err`/message, captured instead of only printed — and closes with
-the shared `printFailedTable(cfg, noun, failedItems)` right after the `✓` line, rendering a `name`/`reason` table so the
-failure's _reason_ is guaranteed to still be on screen even if the inline line already scrolled by. Where a single
-package can rack up several sub-failures in one pass (`add`'s shim/font loop, `sync`'s bin/font carry-vs-reprompt loop),
-only the _first_ reason is kept and one item is appended per _package_, not per sub-failure — same "one representative
-error" rule `downloadAllAssets` already uses. `printFailedTable` is called at every early-return point too
-(`len(resolved) == 0`, etc.), so a run that fails before ever reaching a `✓` line still reports what failed instead of
-exiting silent. It is a step of its own, so it asks for its blank before it (`sep()`, none if it is the first output)
+a prompt; the lone exception is the numbered pick (`chooseSource`), which resolves _which_ of several hosts' projects a
+name means before anything can be tabulated. The gate itself (preview table → dry-run bail → confirm) is the shared
+`gate()` helper in `table.go` — all four commands route through it rather than hand-rolling the table+confirm. **The `✓
+N` completion line always has a `✗ M failed` counterpart when anything failed** — a real report was one package's shim
+create failing mid-run for an unrelated reason (a locked binary from a running process) while everything else installed
+fine, and the run ended with only the `✓` line: no signal, several screens after the inline `✗ pkg: reason` line that
+had already scrolled by, that anything was wrong. This is a normal build-tool/compiler pattern, not the close-proximity
+duplication the app avoids elsewhere (see `internal/cli/upgrade.go`'s dropped "found asset" line, git history) — that
+was two adjacent lines naming the same subject back to back; an inline `✗` at the moment of failure and a closing report
+screens later serve different purposes (live feedback vs. an end-of-run summary you don't have to scroll for) and both
+stay. Every command threads one `failedItems []failedItem` (`{name, reason}`, `internal/cli/helpers.go`) through its
+whole run alongside the existing inline `printFail` calls — same `err`/message, captured instead of only printed — and
+closes with the shared `printFailedTable(cfg, noun, failedItems)` right after the `✓` line, rendering a `name`/`reason`
+table so the failure's _reason_ is guaranteed to still be on screen even if the inline line already scrolled by. Where a
+single package can rack up several sub-failures in one pass (`add`'s shim/font loop, `sync`'s bin/font carry-vs-reprompt
+loop), only the _first_ reason is kept and one item is appended per _package_, not per sub-failure — same "one
+representative error" rule `downloadAllAssets` already uses. `printFailedTable` is called at every early-return point
+too (`len(resolved) == 0`, etc.), so a run that fails before ever reaching a `✓` line still reports what failed instead
+of exiting silent. It is a step of its own, so it asks for its blank before it (`sep()`, none if it is the first output)
 and none after.
 
 **Commit and rollback** — the manifest entry is the _commit point_ of every mutating op, and nothing partial is ever
@@ -311,20 +339,42 @@ a `@pin` across), so the manifest, the shims and every later command only ever s
 is not a letter or digit; never the middle or end of one, never a substring), and reads wider than a name —
 `findExtracts` puts a term to installed keys and their aliases, `repoFound` to a registry entry's key, aliases,
 `owner/repo` and `descr`. Reading is wider on purpose: it is where a half remembered name becomes the one to act with.
-Do not add a third comparison; a new filter uses one of the two. **GitHub search is only ever a fallback** past the
-registry, and its answer is only candidates: `gh search repos` ranks by relevance, so what it returns is put through the
-same two rules before anyone sees it (`internal/config/resolve.go`). `SearchGitHub` (pick one, interactive only) serves
-an `add`/`info`/`download` name nothing local answers to, and offers only repos whose own name is the term
-(`SearchReposNamed` → `HitsNamed`, `SameName` on the part after the owner; searched with `--match name`) — none means
-not found, with a pointer to `find`, never a looser list. `findOnGitHub` (list, after a confirm, interactive or `-y`
-only) serves a `find` term that found nothing, and lists the repos the term starts a word of, in `owner/repo` or the
-description (`SearchReposFound` → `HitsFound`, `--match name,description`); none is a plain line, not a failure.
-`searchFetch` (50) is how many candidates are asked for and `searchShow` (10) how many survive to be shown, in GitHub's
-order — fetch well past what is shown, since the rules drop most of it. Do not show GitHub's hits unfiltered: that is
-the one place an acting command would otherwise take a guess. `find`'s table grows an `aliases` column when any matched
-entry has one, so the names `add` will take are in view.
+Do not add a third comparison; a new filter uses one of the two.
 
-**Add** — per arg: resolve source (a `SearchGitHub` prompt fires only when the package isn't already known) and fetch
+**Resolving a name to a source** (`internal/resolve`, driven by `chooseSource` in `cli/source.go`; `add`, `info` and
+`download` act on it, `find` only lists it). Nothing is searched and nothing is guessed: what the registry says needs no
+lookup, and anything else asks the hosts for that exact path.
+
+- A **bare name** is the registry's, the manifest's or a built-in's (`gh`), whole or as an alias, and is never looked up
+  remotely. An unknown one is skipped with guidance to give a slashed name.
+- A **slashed name** whose first component is a known host is a **full path**: a registry `uri` it equals exactly (the
+  registry's key is then the name), or else that project on that host, taken as given; the release fetch is what says
+  whether it exists. A first component with a **dot** that is not known is probed with the rest as the project: if a
+  provider answers, it is a host (for this run); if not, the name is a project path, and when it then matches nothing
+  the skip message says the probe found no supported provider there. A dot alone cannot decide, since repository and
+  group names have dots (`vercel/next.js`). A first component with a **port** is refused.
+- Any other slashed name is **`org/project`** (or a longer path of groups): first the registry entries whose path is
+  exactly it, on any host, in host order; if none, that exact path on **every known host** (`Hosts.Order()`), in
+  parallel, each lookup asking for a release the request (version pin included) matches. A host is `Found`, `Absent`
+  (not there, or no release matches), `Failed` (rate limit, network, server error: not an answer) or `Unsupported` (the
+  stubbed GitLab provider, which counts as neither a match nor a failure until it is implemented). GitHub's projects are
+  exactly `owner/repo`, so a longer path is absent without a request.
+- **One match** goes to the normal intro gate. **Several** are a numbered pick (the same prompt every pick uses), rows
+  in host order; `-y` takes the first row, **unless a host ahead of it failed** (`Outcome.FailedAhead`), when the row it
+  would take is unknown and the name is skipped with a message. With nobody to ask and no `-y`, the name is skipped too.
+  **No match** skips that name and the rest go on. A failed host is shown as failed beside the matches (or, with none,
+  in the skip message under "could not be checked on"), never folded into "not found".
+- The package name is the registry's key when it has one, else the project's last path component. `add` records the full
+  source; once the install is whole it also records a **probed** host's provider in the manifest's `host` map
+  (`Hosts.Remember`). A probe during `find`, or for a host nothing is installed from, is not kept. `remove` and `tidy`
+  drop a `host` entry no source is on (golie's `RemoveExtract`, `tidy.PruneOrphanHosts`).
+- `find` with a slashed name uses the same rules and lists: the registry's matches as the usual table, else one row per
+  host looked up with `found <version>`, `absent`, `failed: <reason>` or `unsupported`. `find` with a bare term is still
+  the registry's word-start match, and a term that finds nothing is just that: there is no fallback search.
+
+`find`'s table grows an `aliases` column when any matched entry has one, so the names `add` will take are in view.
+
+**Add** — per arg: resolve source (`chooseSource`; a pick fires only when several hosts have the project) and fetch
 release → **intro gate table** (name/version/pin/uri) + confirm, so the user can bail before any asset prompt or
 download is spent. Only after opt-in: select asset(s) per package — always via the interactive prompt, even when
 `SelectAssetAuto` finds an unambiguous top score (`add.go` clears `AssetCandidates.Chosen` back into a one-item
@@ -502,7 +552,7 @@ too. `promptConfirm` asks for the confirm's blank under `--yes`.
   actually worth watching. There is **no** decorated `›` "child" info level: those lines floated confusingly between
   `add`'s two gates (no clear parent to nest under), so the info level is a single flat top-level print with clear
   wording. Only errors (`printFail`, `✗`) and summaries (`printPass`, `✓`) carry a mark, at any level.
-- Prompts: all of them — the `asset` selection/rename menus, `config.SearchGitHub` — run their interaction inside a
+- Prompts: all of them — the `asset` selection/rename menus, the source pick — run their interaction inside a
   `ui.Prompt` closure (`ui.Confirm` brackets itself the same way) and render their header + numbered items via
   `ui.Menu(label, header, items)`. `Menu`'s `label` (a package name, threaded in by callers) prefixes the header
   (`"<pkg>: choose bin(s)"`, `"<pkg>: bin conflicts — …"`) so a prompt that interrupts the tight per-result loops names
@@ -543,9 +593,10 @@ over ssh:
   has it. Do not copy a flag from another tool because it is there: take what is cleanest, and change both tools
   together
 - All GitHub interaction goes through `internal/ghapi`, on go-gh's API client with ghpm's own token: never the `gh`
-  binary, a vendored copy of it, or gh's login. A command that asks GitHub calls `ghapi.EnsureToken` before its parallel
-  work, so a missing token is asked for from the orchestrator; the one prompt a worker can reach is a token GitHub turns
-  away mid-run, asked once under `ghapi`'s mutex
+  binary, a vendored copy of it, or gh's login. The token goes to github.com only: GitHub Enterprise hosts and probes
+  are anonymous, and a test of a new host call asserts the fake host saw no `Authorization`. A command that asks GitHub
+  calls `ghapi.EnsureToken` before its parallel work, so a missing token is asked for from the orchestrator; the one
+  prompt a worker can reach is a token GitHub turns away mid-run, asked once under `ghapi`'s mutex
 - Interactive prompts must run only in the orchestrator goroutine, never inside a `parallel.Task` worker — `ui` is a
   shared single sink with one stdin reader, so concurrent prompts would interleave menus and race on stdin. The pattern
   is: parallel workers do network fetch + scoring (`SelectAssetAuto`) and return candidates; the orchestrator then

@@ -133,7 +133,7 @@ func TestCleanOrphanedFonts_FontMissing(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{"nerd-fonts": "github.com/ryanoasis/nerd-fonts"},
+		Sources:  map[string]string{"nerd-fonts": "github.com/ryanoasis/nerd-fonts"},
 		Extracts: map[string]config.PackageEntry{"nerd-fonts": fontPkg("Hack.zip", map[string]string{"hack": "Hack/Hack-Regular.ttf"})},
 	}
 
@@ -167,7 +167,7 @@ func TestCleanOrphanedFonts_Healthy(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{"nerd-fonts": "github.com/ryanoasis/nerd-fonts"},
+		Sources:  map[string]string{"nerd-fonts": "github.com/ryanoasis/nerd-fonts"},
 		Extracts: map[string]config.PackageEntry{"nerd-fonts": fontPkg("Hack.zip", map[string]string{"hack": "Hack/Hack-Regular.ttf"})},
 	}
 
@@ -197,7 +197,7 @@ func TestCleanBrokenInstalls_FontOnly_ExtractPresent(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{"nerd-fonts": "github.com/ryanoasis/nerd-fonts"},
+		Sources:  map[string]string{"nerd-fonts": "github.com/ryanoasis/nerd-fonts"},
 		Extracts: map[string]config.PackageEntry{"nerd-fonts": fontPkg("Hack.zip", map[string]string{"hack": "Hack/Hack-Regular.ttf"})},
 	}
 
@@ -220,7 +220,7 @@ func TestCleanBrokenInstalls_FontOnly_ExtractMissing(t *testing.T) {
 	}
 
 	manifest := &config.Manifest{
-		Repos:    map[string]string{"nerd-fonts": "github.com/ryanoasis/nerd-fonts"},
+		Sources:  map[string]string{"nerd-fonts": "github.com/ryanoasis/nerd-fonts"},
 		Extracts: map[string]config.PackageEntry{"nerd-fonts": fontPkg("Hack.zip", map[string]string{"hack": "Hack/Hack-Regular.ttf"})},
 	}
 

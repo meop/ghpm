@@ -11,7 +11,7 @@ import (
 
 func TestResolvePointerRelease_NoPointerAssetPassesThrough(t *testing.T) {
 	rel := Release{TagName: "b1234", Assets: []Asset{{Name: "llama-b1234-bin-linux-x64.tar.gz"}}}
-	got, err := resolvePointerRelease(context.Background(), "ggml-org", "llama.cpp", rel)
+	got, err := resolvePointerRelease(context.Background(), repoRef{host: "github.com", owner: "ggml-org", repo: "llama.cpp"}, rel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestGetLatestRelease_PointerHop(t *testing.T) {
 	s.AddRelease("ggml-org/llama.cpp", fakegh.Release{Tag: "b1234", Prerelease: true, Assets: []fakegh.Asset{{Name: "llama-b1234-bin-linux-x64.tar.gz", Body: []byte("bin")}}})
 	s.AddRelease("ggml-org/llama.cpp", fakegh.Release{Tag: "v0.2.0", Assets: []fakegh.Asset{{Name: "nightly-tag.txt", Body: []byte("b1234\n")}}})
 
-	rel, err := GetLatestRelease(context.Background(), "ggml-org", "llama.cpp")
+	rel, err := GetLatestRelease(context.Background(), "github.com/ggml-org/llama.cpp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestGetLatestRelease_PointerHop_DownloadFails(t *testing.T) {
 		return 0, ""
 	}
 
-	if _, err := GetLatestRelease(context.Background(), "ggml-org", "llama.cpp"); err == nil {
+	if _, err := GetLatestRelease(context.Background(), "github.com/ggml-org/llama.cpp"); err == nil {
 		t.Fatal("expected an error when the pointer asset can't be fetched")
 	}
 }

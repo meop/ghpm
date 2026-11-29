@@ -1,12 +1,9 @@
 package config
 
 import (
-	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 
@@ -14,7 +11,6 @@ import (
 
 	"github.com/meop/ghpm/internal/fakegh"
 	"github.com/meop/ghpm/internal/store"
-	"github.com/meop/golie/ui"
 )
 
 func withHome(t *testing.T) string {
@@ -197,20 +193,6 @@ func TestLoadRepos_InvalidTOML_Fatal(t *testing.T) {
 	}
 }
 
-func setStdin(t *testing.T, input string) {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ui.SetInput(r)
-	t.Cleanup(func() { ui.SetInput(os.Stdin) })
-	if _, err := w.WriteString(input); err != nil {
-		t.Fatal(err)
-	}
-	_ = w.Close()
-}
-
 func TestParseVersionSuffix(t *testing.T) {
 	cases := []struct {
 		input   string
@@ -247,9 +229,9 @@ func TestValidateName(t *testing.T) {
 	}
 }
 
-func TestResolveSource_ManifestAndRepos(t *testing.T) {
+func TestLookupSource_ManifestBuiltinsAndRegistry(t *testing.T) {
 	m := &Manifest{
-		Repos: map[string]string{
+		Sources: map[string]string{
 			"bat": "github.com/sharkdp/bat",
 		},
 		Extracts: map[string]PackageEntry{},
@@ -260,46 +242,37 @@ func TestResolveSource_ManifestAndRepos(t *testing.T) {
 	}
 
 	cases := []struct {
-		name    string
-		version string
-		want    string
-		wantErr bool
+		name string
+		want string
+		ok   bool
 	}{
-		// From manifest repos
-		{"bat", "", "github.com/sharkdp/bat", false},
-		// From repos
-		{"fzf", "", "github.com/junegunn/fzf", false},
-		{"rg", "", "github.com/BurntSushi/ripgrep", false},
-		// Unknown — falls through to gh search which fails (no gh in test env)
-		{"unknowntool", "", "", true},
+		// from what is installed
+		{"bat", "github.com/sharkdp/bat", true},
+		// from the registry
+		{"fzf", "github.com/junegunn/fzf", true},
+		{"rg", "github.com/BurntSushi/ripgrep", true},
+		// from the built-in names
+		{"gh", "github.com/cli/cli", true},
+		// a bare name nobody holds is nobody's: there is no lookup on a host to fall back to
+		{"unknowntool", "", false},
 	}
-
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if c.wantErr {
-				setStdin(t, "0\n")
-			}
-			got, err := ResolveSource(c.name, c.version, m, repos)
-			if c.wantErr {
-				if err == nil {
-					t.Errorf("ResolveSource(%q) expected error, got %q", c.name, got)
-				}
-				return
-			}
-			if err != nil {
-				t.Errorf("ResolveSource(%q) unexpected error: %v", c.name, err)
-				return
-			}
-			if got != c.want {
-				t.Errorf("ResolveSource(%q) = %q, want %q", c.name, got, c.want)
-			}
-		})
+		got, ok := LookupSource(c.name, m, repos)
+		if got != c.want || ok != c.ok {
+			t.Errorf("LookupSource(%q) = %q, %v; want %q, %v", c.name, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestRegistryHosts_NoneYet(t *testing.T) {
+	if hosts, err := RegistryHosts(); err != nil || len(hosts) != 0 {
+		t.Errorf("RegistryHosts() = %v, %v; want nothing until the registry carries host tables", hosts, err)
 	}
 }
 
 func TestFindBySource(t *testing.T) {
 	m := &Manifest{
-		Repos: map[string]string{
+		Sources: map[string]string{
 			"gh":  "github.com/cli/cli",
 			"fzf": "github.com/junegunn/fzf",
 		},
@@ -314,123 +287,6 @@ func TestFindBySource(t *testing.T) {
 	_, found = m.FindBySource("github.com/nobody/nothere")
 	if found {
 		t.Error("FindBySource(nothere) should not be found")
-	}
-}
-
-// TestSearchGitHub_NonInteractiveFailsWithoutPrompting exercises the default
-// test environment (stdin isn't a terminal), the common case: no result
-// picker fires, and no gh call is needed to know that.
-func TestSearchGitHub_NonInteractiveFailsWithoutPrompting(t *testing.T) {
-	_, err := SearchGitHub("some-nonexistent-name")
-	if err == nil {
-		t.Fatal("expected SearchGitHub to fail rather than prompt when non-interactive")
-	}
-}
-
-// TestSearchGitHub_ForcedNonInteractiveOverridesInteractiveInput covers the
-// actual bug this exists for: a caller (like ghpm's own --non-interactive
-// flag) that knows nobody can answer, even though something upstream —
-// SetInput here, an inherited terminal in production — makes stdin look
-// answerable.
-func TestSearchGitHub_ForcedNonInteractiveOverridesInteractiveInput(t *testing.T) {
-	ui.SetInput(strings.NewReader("1\n"))
-	ui.SetNonInteractive(true)
-	t.Cleanup(func() { ui.SetNonInteractive(false) })
-
-	_, err := SearchGitHub("some-nonexistent-name")
-	if err == nil {
-		t.Fatal("expected forced non-interactive to override an interactive-looking input reader")
-	}
-}
-
-// GitHub's search is only candidates: add and info keep the repos named exactly
-// what was typed, whoever owns them, and find keeps the ones the term starts a
-// word of. Neither keeps a repo for holding the term somewhere inside a word.
-func TestHits_HeldToTheTwoRules(t *testing.T) {
-	hits := []RepoHit{
-		{FullName: "junegunn/fzf", Descr: "A command-line fuzzy finder"},
-		{FullName: "junegunn/fzf.vim", Descr: "fzf and vim"},
-		{FullName: "someone/FZF", Descr: ""},
-		{FullName: "fzf/dotfiles", Descr: "my config"},
-		{FullName: "other/skimfzf", Descr: "nothing to do with it"},
-	}
-	full := func(hs []RepoHit) []string {
-		names := make([]string, len(hs))
-		for i, h := range hs {
-			names[i] = h.FullName
-		}
-		return names
-	}
-
-	// an owner called fzf is not a repo called fzf, and neither is fzf.vim
-	if got, want := full(HitsNamed(hits, "fzf")), []string{"junegunn/fzf", "someone/FZF"}; !slices.Equal(got, want) {
-		t.Errorf("HitsNamed(fzf) = %v, want %v", got, want)
-	}
-	if got := HitsNamed(hits, "fz"); len(got) != 0 {
-		t.Errorf("HitsNamed(fz) = %v, want none: part of a name is not the name", full(got))
-	}
-
-	// the start of a word of owner/repo or of the description, in GitHub's order
-	want := []string{"junegunn/fzf", "junegunn/fzf.vim", "someone/FZF", "fzf/dotfiles"}
-	if got := full(HitsFound(hits, "fzf")); !slices.Equal(got, want) {
-		t.Errorf("HitsFound(fzf) = %v, want %v", got, want)
-	}
-	if got, want := full(HitsFound(hits, "fuzzy")), []string{"junegunn/fzf"}; !slices.Equal(got, want) {
-		t.Errorf("HitsFound(fuzzy) = %v, want %v", got, want)
-	}
-	if got := HitsFound(hits, "inder"); len(got) != 0 {
-		t.Errorf("HitsFound(inder) = %v, want none: the end of a word is not its start", full(got))
-	}
-
-	// what is shown is capped, since a name like dotfiles is thousands of repos
-	var many []RepoHit
-	for i := range searchShow + 5 {
-		many = append(many, RepoHit{FullName: fmt.Sprintf("owner%d/dotfiles", i)})
-	}
-	if got := HitsNamed(many, "dotfiles"); len(got) != searchShow {
-		t.Errorf("HitsNamed kept %d, want the first %d", len(got), searchShow)
-	}
-}
-
-// The pick add and info offer is over repos named exactly what was typed: a
-// search that ranks fzf.vim above fzf does not get to offer it, and a term
-// GitHub has plenty to say about but no repo is named is not found.
-func TestSearchGitHub_OffersOnlyExactNames(t *testing.T) {
-	withHome(t)
-	fzf := fakegh.Hit{FullName: "junegunn/fzf", Description: "A command-line fuzzy finder"}
-	fakegh.New(t).Search = func(q string) []fakegh.Hit {
-		switch q {
-		case "fzf in:name":
-			return []fakegh.Hit{{FullName: "junegunn/fzf.vim", Description: "fzf and vim"}, fzf}
-		case "fuzzy in:name":
-			return []fakegh.Hit{fzf}
-		case "fuzzy in:name,description":
-			return []fakegh.Hit{fzf, {FullName: "other/unfuzzy"}}
-		}
-		return nil
-	}
-	var out bytes.Buffer
-	ui.SetOutput(&out)
-	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
-
-	ui.SetInput(strings.NewReader("1\n"))
-	got, err := SearchGitHub("fzf")
-	if err != nil || got != "github.com/junegunn/fzf" {
-		t.Errorf("SearchGitHub(fzf) = %q, %v; want the one repo named fzf", got, err)
-	}
-	if strings.Contains(out.String(), "fzf.vim") {
-		t.Errorf("fzf.vim is not named fzf and should not be offered:\n%s", out.String())
-	}
-
-	ui.SetInput(strings.NewReader("1\n"))
-	if got, err := SearchGitHub("fuzzy"); err == nil || !strings.Contains(err.Error(), "ghpm find fuzzy") {
-		t.Errorf("SearchGitHub(fuzzy) = %q, %v; want not found, pointing at find", got, err)
-	}
-
-	// find's search reads the description too, and still drops the middle of a word
-	hits, err := SearchReposFound("fuzzy")
-	if err != nil || len(hits) != 1 || hits[0].FullName != "junegunn/fzf" {
-		t.Errorf("SearchReposFound(fuzzy) = %v, %v; want junegunn/fzf alone", hits, err)
 	}
 }
 
@@ -509,7 +365,7 @@ func TestParseRepoTable_RefusesWhatItDoesNotKnow(t *testing.T) {
 }
 
 func TestCanonicalName(t *testing.T) {
-	m := &Manifest{Repos: map[string]string{"bat": "github.com/sharkdp/bat"}}
+	m := &Manifest{Sources: map[string]string{"bat": "github.com/sharkdp/bat"}}
 	repos := map[string]RepoEntry{
 		"rg":    {URI: "github.com/BurntSushi/ripgrep", Aliases: []string{"ripgrep"}},
 		"btm":   {URI: "github.com/ClementTsang/bottom", Aliases: []string{"bottom"}},

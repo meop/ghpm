@@ -70,7 +70,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 	var rows [][]string
 	for _, t := range targets {
 		baseName, _, _ := config.ParseVersionSuffix(t.key)
-		repo := manifest.Repos[baseName]
+		repo := manifest.Sources[baseName]
 		rows = append(rows, []string{t.key, t.pkg.Version, t.pkg.Pin, repo, strings.Join(t.pkg.Assets, ", ")})
 	}
 	colors := []func(string) string{nil, colorfn(cfg, "info"), nil, nil, nil}

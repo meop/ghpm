@@ -7,7 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/gh"
+	"github.com/meop/ghpm/internal/provider"
 )
 
 func newOutdatedCmd() *cobra.Command {
@@ -30,7 +30,7 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 	}
 	cfg := ci.cfg
 	manifest := ci.manifest
-	ghClient := ci.gh
+	client := ci.client
 
 	type outdatedPkg struct {
 		key       string
@@ -46,13 +46,13 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	items := buildBatchItems(matched, manifest.Repos)
+	items := buildBatchItems(matched, manifest.Sources)
 	if len(items) == 0 {
 		print(msgAllUpToDate)
 		return nil
 	}
 
-	results := ghClient.BatchLatestVersions(ctx, items, cfg.CacheTTL)
+	results := client.BatchLatestVersions(ctx, items, cfg.CacheTTL)
 
 	var outdated []outdatedPkg
 	checked := 0
@@ -62,7 +62,7 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 
 	for _, res := range results {
 		if res.Err != nil {
-			if gh.IsRateLimited(res.Err) {
+			if provider.IsRateLimited(res.Err) {
 				rateLimited = true
 				skipped++
 				printRateLimited(cfg, res.Key)
@@ -82,7 +82,7 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 				installed: pkg.Version,
 				latest:    latest,
 				pkg:       pkg,
-				source:    manifest.Repos[pkgName],
+				source:    manifest.Sources[pkgName],
 			})
 		}
 	}

@@ -11,11 +11,11 @@ import (
 	"testing"
 
 	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/gh"
+	"github.com/meop/ghpm/internal/provider"
 	"github.com/meop/golie/ui"
 )
 
-// fakeGHClient implements gh.Client in-process, so downloadAllAssets can be
+// fakeGHClient implements provider.Provider in-process, so downloadAllAssets can be
 // unit tested without shelling out to a fake gh binary.
 type fakeGHClient struct {
 	mu         sync.Mutex
@@ -26,9 +26,9 @@ type fakeGHClient struct {
 	// tagRelease/tagReleaseErr GetReleaseByTag's, for callers (e.g.
 	// syncWedge) that act on a release rather than just downloading assets
 	// by name.
-	latestRelease    gh.Release
+	latestRelease    provider.Release
 	latestReleaseErr error
-	tagRelease       gh.Release
+	tagRelease       provider.Release
 	tagReleaseErr    error
 	// downloadContent, when set, makes DownloadAsset write real bytes to
 	// dest/pattern instead of just recording the call — needed by callers
@@ -36,19 +36,19 @@ type fakeGHClient struct {
 	downloadContent []byte
 }
 
-func (f *fakeGHClient) GetLatestRelease(context.Context, string, string) (gh.Release, error) {
+func (f *fakeGHClient) GetLatestRelease(context.Context, string) (provider.Release, error) {
 	return f.latestRelease, f.latestReleaseErr
 }
-func (f *fakeGHClient) GetReleaseByTag(context.Context, string, string, string) (gh.Release, error) {
+func (f *fakeGHClient) GetReleaseByTag(context.Context, string, string) (provider.Release, error) {
 	return f.tagRelease, f.tagReleaseErr
 }
-func (f *fakeGHClient) FindLatestMatching(context.Context, string, string, config.Constraint) (gh.Release, error) {
-	return gh.Release{}, nil
+func (f *fakeGHClient) FindLatestMatching(context.Context, string, config.Constraint) (provider.Release, error) {
+	return provider.Release{}, nil
 }
-func (f *fakeGHClient) ListReleases(context.Context, string, string) ([]gh.Release, error) {
+func (f *fakeGHClient) ListReleases(context.Context, string) ([]provider.Release, error) {
 	return nil, nil
 }
-func (f *fakeGHClient) DownloadAsset(_ context.Context, _, _, _, pattern, dest string) error {
+func (f *fakeGHClient) DownloadAsset(_ context.Context, _, _, pattern, dest string) error {
 	f.mu.Lock()
 	f.downloaded = append(f.downloaded, pattern)
 	fail := f.failAssets[pattern]
@@ -65,16 +65,16 @@ func (f *fakeGHClient) DownloadAsset(_ context.Context, _, _, _, pattern, dest s
 	}
 	return nil
 }
-func (f *fakeGHClient) BatchLatestVersions(context.Context, []gh.BatchItem, string) []gh.BatchResult {
+func (f *fakeGHClient) BatchLatestVersions(context.Context, []provider.BatchItem, string) []provider.BatchResult {
 	return nil
 }
 
 func TestDownloadAllAssets_FlattensAcrossPackages(t *testing.T) {
 	client := &fakeGHClient{}
 	downloads := []assetDownload{
-		{pkgIdx: 0, owner: "o", repo: "r1", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg1", asset: gh.Asset{Name: "a1"}},
-		{pkgIdx: 0, owner: "o", repo: "r1", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg1", asset: gh.Asset{Name: "a2"}},
-		{pkgIdx: 1, owner: "o", repo: "r2", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg2", asset: gh.Asset{Name: "b1"}},
+		{pkgIdx: 0, source: "github.com/o/r1", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg1", asset: provider.Asset{Name: "a1"}},
+		{pkgIdx: 0, source: "github.com/o/r1", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg1", asset: provider.Asset{Name: "a2"}},
+		{pkgIdx: 1, source: "github.com/o/r2", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg2", asset: provider.Asset{Name: "b1"}},
 	}
 
 	errs := downloadAllAssets(context.Background(), client, downloads, 5)
@@ -93,7 +93,7 @@ func TestDownloadAllAssets_SkipsAlreadyCached(t *testing.T) {
 	}
 	client := &fakeGHClient{}
 	downloads := []assetDownload{
-		{pkgIdx: 0, owner: "o", repo: "r", tagName: "v1", cacheDir: dir, displayName: "pkg", asset: gh.Asset{Name: "cached.tar.gz"}},
+		{pkgIdx: 0, source: "github.com/o/r", tagName: "v1", cacheDir: dir, displayName: "pkg", asset: provider.Asset{Name: "cached.tar.gz"}},
 	}
 
 	var buf bytes.Buffer
@@ -130,7 +130,7 @@ func TestDownloadAllAssets_RunsTightIntoTheWorkAfterIt(t *testing.T) {
 
 		client := &fakeGHClient{}
 		downloads := []assetDownload{
-			{pkgIdx: 0, owner: "o", repo: "r", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg", asset: gh.Asset{Name: "a1"}},
+			{pkgIdx: 0, source: "github.com/o/r", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg", asset: provider.Asset{Name: "a1"}},
 		}
 		if errs := downloadAllAssets(context.Background(), client, downloads, 5); len(errs) != 0 {
 			t.Fatalf("expected no errors, got %v", errs)
@@ -154,7 +154,7 @@ func TestDownloadAllAssets_RunsTightIntoTheWorkAfterIt(t *testing.T) {
 
 		client := &fakeGHClient{}
 		downloads := []assetDownload{
-			{pkgIdx: 0, owner: "o", repo: "r", tagName: "v1", cacheDir: dir, displayName: "pkg", asset: gh.Asset{Name: "cached.tar.gz"}},
+			{pkgIdx: 0, source: "github.com/o/r", tagName: "v1", cacheDir: dir, displayName: "pkg", asset: provider.Asset{Name: "cached.tar.gz"}},
 		}
 		if errs := downloadAllAssets(context.Background(), client, downloads, 5); len(errs) != 0 {
 			t.Fatalf("expected no errors, got %v", errs)
@@ -174,7 +174,7 @@ func TestDownloadAllAssets_RunsTightIntoTheWorkAfterIt(t *testing.T) {
 
 		client := &fakeGHClient{}
 		downloads := []assetDownload{
-			{pkgIdx: 0, owner: "o", repo: "r", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg", asset: gh.Asset{Name: "a1"}},
+			{pkgIdx: 0, source: "github.com/o/r", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg", asset: provider.Asset{Name: "a1"}},
 		}
 		if errs := downloadAllAssets(context.Background(), client, downloads, 5); len(errs) != 0 {
 			t.Fatalf("expected no errors, got %v", errs)
@@ -190,9 +190,9 @@ func TestDownloadAllAssets_RunsTightIntoTheWorkAfterIt(t *testing.T) {
 func TestDownloadAllAssets_ErrorsMapToOwningPackage(t *testing.T) {
 	client := &fakeGHClient{failAssets: map[string]bool{"bad1": true, "bad2": true}}
 	downloads := []assetDownload{
-		{pkgIdx: 0, owner: "o", repo: "r", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg0", asset: gh.Asset{Name: "bad1"}},
-		{pkgIdx: 0, owner: "o", repo: "r", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg0", asset: gh.Asset{Name: "bad2"}},
-		{pkgIdx: 1, owner: "o", repo: "r", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg1", asset: gh.Asset{Name: "ok"}},
+		{pkgIdx: 0, source: "github.com/o/r", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg0", asset: provider.Asset{Name: "bad1"}},
+		{pkgIdx: 0, source: "github.com/o/r", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg0", asset: provider.Asset{Name: "bad2"}},
+		{pkgIdx: 1, source: "github.com/o/r", tagName: "v1", cacheDir: t.TempDir(), displayName: "pkg1", asset: provider.Asset{Name: "ok"}},
 	}
 
 	errs := downloadAllAssets(context.Background(), client, downloads, 5)

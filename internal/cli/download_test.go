@@ -116,7 +116,7 @@ func TestRunOutdated_NoGH(t *testing.T) {
 	t.Setenv("PATH", empty)
 	writeSettings(t, &config.Settings{})
 	writeManifest(t, &config.Manifest{
-		Repos:    map[string]string{"fzf": "github.com/junegunn/fzf"},
+		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0"}},
 	})
 

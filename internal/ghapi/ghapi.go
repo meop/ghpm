@@ -35,6 +35,25 @@ var (
 	APIHost = "api.github.com"
 )
 
+// APIBase is the base URL of the REST API of a host speaking GitHub's: BaseURL
+// for Host, and EnterpriseAPI for any other. A var so a test can send other
+// hosts to a local server.
+var APIBase = func(host string) string {
+	if host == Host {
+		return BaseURL
+	}
+	return EnterpriseAPI(host)
+}
+
+// EnterpriseAPI is the base URL of a GitHub Enterprise host's REST API: a
+// GHE.com tenant's is api.<tenant>.ghe.com, a server's is <host>/api/v3.
+func EnterpriseAPI(host string) string {
+	if tenant, ok := strings.CutSuffix(host, ".ghe.com"); ok {
+		return "https://api." + tenant + ".ghe.com/"
+	}
+	return "https://" + host + "/api/v3/"
+}
+
 var (
 	ErrRateLimited = errors.New("rate limited")
 	ErrAuthFailed  = errors.New("GitHub turned the token away")
@@ -137,7 +156,14 @@ func User(ctx context.Context, tok string) (string, error) {
 // GetJSON decodes what GitHub answers a GET of path (relative to BaseURL) into
 // out.
 func GetJSON(ctx context.Context, path string, out any) error {
-	resp, err := Do(ctx, http.MethodGet, path, nil, nil, 0)
+	return GetJSONFor(ctx, Host, path, out)
+}
+
+// GetJSONFor is GetJSON to host's API: github.com's with ghpm's token, any
+// other host's anonymously, since a token goes to the host it was made for
+// and no other.
+func GetJSONFor(ctx context.Context, host, path string, out any) error {
+	resp, err := DoFor(ctx, host, http.MethodGet, path, nil, nil, 0)
 	if err != nil {
 		return err
 	}
@@ -178,7 +204,12 @@ func GraphQL(ctx context.Context, query string, ttl time.Duration) ([]byte, erro
 // Download writes the release asset with this API path to w. GitHub answers
 // with a redirect to its storage, which the client follows without the token.
 func Download(ctx context.Context, path string, w io.Writer) error {
-	resp, err := Do(ctx, http.MethodGet, path, nil, map[string]string{"Accept": "application/octet-stream"}, 0)
+	return DownloadFor(ctx, Host, path, w)
+}
+
+// DownloadFor is Download from host's API, as GetJSONFor goes to it.
+func DownloadFor(ctx context.Context, host, path string, w io.Writer) error {
+	resp, err := DoFor(ctx, host, http.MethodGet, path, nil, map[string]string{"Accept": "application/octet-stream"}, 0)
 	if err != nil {
 		return err
 	}
@@ -207,9 +238,18 @@ var promptMu sync.Mutex
 // refused token is asked for again at a terminal, once, and the request
 // retried with the new one.
 func Do(ctx context.Context, method, path string, body []byte, headers map[string]string, ttl time.Duration) (*http.Response, error) {
+	return DoFor(ctx, Host, method, path, body, headers, ttl)
+}
+
+// DoFor is Do to host's API. Only github.com's takes ghpm's token; any other
+// host is asked anonymously, and never prompts for one.
+func DoFor(ctx context.Context, host, method, path string, body []byte, headers map[string]string, ttl time.Duration) (*http.Response, error) {
 	url := path
 	if !strings.HasPrefix(path, "http://") && !strings.HasPrefix(path, "https://") {
-		url = BaseURL + strings.TrimPrefix(path, "/")
+		url = APIBase(host) + strings.TrimPrefix(path, "/")
+	}
+	if host != Host {
+		return sendWith(ctx, anonymousClient(), method, url, body, headers)
 	}
 	tok, src := Token()
 	if tok != "" {
@@ -291,11 +331,33 @@ func client(tok string, ttl time.Duration) (*http.Client, error) {
 	return c, nil
 }
 
+// anonymousClient is a client that sends no token: it is for the hosts that
+// are not github.com, which a token of github.com's must never reach.
+func anonymousClient() *http.Client {
+	return &http.Client{Transport: headerTransport{http.DefaultTransport}}
+}
+
+type headerTransport struct{ rt http.RoundTripper }
+
+func (t headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Del("Authorization")
+	if req.Header.Get("Accept") == "" {
+		req.Header.Set("Accept", "application/vnd.github+json")
+	}
+	req.Header.Set("User-Agent", "ghpm")
+	return t.rt.RoundTrip(req)
+}
+
 func send(ctx context.Context, tok string, ttl time.Duration, method, url string, body []byte, headers map[string]string) (*http.Response, error) {
 	c, err := client(tok, ttl)
 	if err != nil {
 		return nil, err
 	}
+	return sendWith(ctx, c, method, url, body, headers)
+}
+
+func sendWith(ctx context.Context, c *http.Client, method, url string, body []byte, headers map[string]string) (*http.Response, error) {
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)

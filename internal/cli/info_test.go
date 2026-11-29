@@ -21,7 +21,7 @@ func TestRunInfo_OrderPreservedAcrossFailureModes(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
 	writeManifest(t, &config.Manifest{
-		Repos: map[string]string{
+		Sources: map[string]string{
 			"goodpkg":    "github.com/good/repo",
 			"badnetwork": "github.com/bad/repo",
 		},
@@ -40,23 +40,23 @@ func TestRunInfo_OrderPreservedAcrossFailureModes(t *testing.T) {
 	ui.SetOutput(&buf)
 	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
 
-	err := runInfo(cmdWithContext(), []string{"bad/name", "goodpkg", "badnetwork"})
+	err := runInfo(cmdWithContext(), []string{"bad name", "goodpkg", "badnetwork"})
 	if err == nil {
 		t.Fatal("expected an error given two of the three args fail")
 	}
 
 	out := buf.String()
-	idxBadName := strings.Index(out, "info: bad/name")
+	idxBadName := strings.Index(out, "info: bad name")
 	idxGood := strings.Index(out, "info: goodpkg")
 	idxBadNet := strings.Index(out, "info: badnetwork")
 	if idxBadName < 0 || idxGood < 0 || idxBadNet < 0 {
 		t.Fatalf("expected all three headers present:\n%s", out)
 	}
 	if idxBadName >= idxGood || idxGood >= idxBadNet {
-		t.Errorf("expected output in original argument order (bad/name, goodpkg, badnetwork):\n%s", out)
+		t.Errorf("expected output in original argument order (bad name, goodpkg, badnetwork):\n%s", out)
 	}
 
-	if !strings.Contains(out, `bad/name: name must be a simple filename`) {
+	if !strings.Contains(out, `bad name: name must be a simple filename`) {
 		t.Errorf("expected a local validation error naming the arg itself:\n%s", out)
 	}
 	if !strings.Contains(out, "good-1.0.0.tar.gz") {
@@ -71,7 +71,7 @@ func TestRunInfo_MultiplePackagesEachGetFullBlock(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
 	writeManifest(t, &config.Manifest{
-		Repos: map[string]string{
+		Sources: map[string]string{
 			"pkga": "github.com/o/a",
 			"pkgb": "github.com/o/b",
 		},

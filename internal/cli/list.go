@@ -54,7 +54,7 @@ func runList(cmd *cobra.Command, args []string) error {
 	for _, k := range keys {
 		p := extracts[k]
 		baseName, _, _ := config.ParseVersionSuffix(k)
-		prefix := []string{k, p.Version, p.Pin, manifest.Repos[baseName]}
+		prefix := []string{k, p.Version, p.Pin, manifest.Sources[baseName]}
 		tableRows = appendEntryRows(tableRows, prefix, p)
 	}
 

@@ -6,8 +6,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/gh"
 	"github.com/meop/ghpm/internal/parallel"
+	"github.com/meop/ghpm/internal/provider"
 )
 
 func newInfoCmd() *cobra.Command {
@@ -22,17 +22,18 @@ func newInfoCmd() *cobra.Command {
 
 // infoJob is one arg that resolved locally and needs a network fetch.
 type infoJob struct {
-	idx         int
-	ver         string
-	owner, repo string
+	idx    int
+	ver    string
+	source string
+	pick   pickedSource
 }
 
 // infoFetch is the network-phase result for one job.
 type infoFetch struct {
-	singleRel gh.Release
+	singleRel provider.Release
 	hasSingle bool
-	releases  []gh.Release
-	latestRel gh.Release
+	releases  []provider.Release
+	latestRel provider.Release
 	hasLatest bool
 }
 
@@ -54,9 +55,7 @@ func runInfo(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	cfg := ci.cfg
-	manifest := ci.manifest
-	repos := ci.repos
-	ghClient := ci.gh
+	client := ci.client
 
 	// Phase 1: local resolution only (no network) — errors here are recorded,
 	// not printed yet, so per-arg output still lands in original argument order
@@ -66,24 +65,14 @@ func runInfo(cmd *cobra.Command, args []string) error {
 	for i, arg := range args {
 		pkgName, ver, _ := config.ParseVersionSuffix(arg)
 		outcomes[i] = infoOutcome{arg: arg, pkgName: pkgName}
-		if err := config.ValidateName(pkgName); err != nil {
-			outcomes[i].localErr = err
-			continue
-		}
-		pkgName = config.CanonicalName(pkgName, manifest, repos)
-		outcomes[i].pkgName = pkgName
-		source, err := config.ResolveSource(pkgName, ver, manifest, repos)
+		pick, err := chooseSource(ctx, ci, pkgName, ver)
 		if err != nil {
 			outcomes[i].localErr = err
 			continue
 		}
-		owner, repo, err := gh.SplitSource(source)
-		if err != nil {
-			outcomes[i].localErr = err
-			continue
-		}
-		outcomes[i].source = source
-		jobs = append(jobs, infoJob{idx: i, ver: ver, owner: owner, repo: repo})
+		outcomes[i].pkgName = pick.name
+		outcomes[i].source = pick.source
+		jobs = append(jobs, infoJob{idx: i, ver: ver, source: pick.source, pick: pick})
 	}
 
 	// Phase 2: fetch every resolved arg's release info through one bounded
@@ -94,19 +83,19 @@ func runInfo(cmd *cobra.Command, args []string) error {
 			Name: outcomes[job.idx].pkgName,
 			Run: func() (infoFetch, error) {
 				if job.ver != "" {
-					rel, err := releaseFor(ctx, ghClient, job.owner, job.repo, job.ver)
+					rel, err := releaseOf(ctx, client, job.pick, job.ver)
 					if err != nil {
 						return infoFetch{}, err
 					}
 					return infoFetch{singleRel: rel, hasSingle: true}, nil
 				}
-				releases, err := ghClient.ListReleases(ctx, job.owner, job.repo)
+				releases, err := client.ListReleases(ctx, job.source)
 				if err != nil {
 					return infoFetch{}, err
 				}
 				fetch := infoFetch{releases: releases}
 				if len(releases) > 0 {
-					if rel, err := ghClient.GetLatestRelease(ctx, job.owner, job.repo); err == nil {
+					if rel, err := client.GetLatestRelease(ctx, job.source); err == nil {
 						fetch.latestRel = rel
 						fetch.hasLatest = true
 					}
@@ -134,7 +123,7 @@ func runInfo(cmd *cobra.Command, args []string) error {
 
 		sep()
 		print("%s (%s)", o.arg, o.source)
-		if descr := repos[o.pkgName].Descr; descr != "" {
+		if descr := ci.repos[o.pkgName].Descr; descr != "" {
 			print("%s", descr)
 		}
 		print("%s", strings.Repeat("─", 60))
@@ -165,7 +154,7 @@ func runInfo(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func printReleaseInfo(rel gh.Release) {
+func printReleaseInfo(rel provider.Release) {
 	print("  tag: %s", config.NormalizeVersion(rel.TagName))
 	print("  assets:")
 	for _, a := range rel.Assets {
