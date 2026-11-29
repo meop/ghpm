@@ -625,8 +625,8 @@ func TestEnterprise_VariablesAreForGHHostOnly(t *testing.T) {
 // an asset's exact name is a name before it is a glob
 func TestDownloadAsset_ExactNameBeforeGlob(t *testing.T) {
 	s := fakeAPI(t)
-	odd := "tool[1]*.tar.gz"
-	s.AddRelease("owner/repo", fakegh.Release{Tag: "v1.0.0", Assets: []fakegh.Asset{{Name: odd, Body: []byte("odd")}, {Name: "tool1x.tar.gz", Body: []byte("other")}}})
+	odd := "tool[1].tar.gz"
+	s.AddRelease("owner/repo", fakegh.Release{Tag: "v1.0.0", Assets: []fakegh.Asset{{Name: odd, Body: []byte("odd")}, {Name: "tool1.tar.gz", Body: []byte("other")}}})
 	dest := t.TempDir()
 	if err := DownloadAsset(context.Background(), src, "v1.0.0", odd, dest); err != nil {
 		t.Fatal(err)
@@ -634,7 +634,7 @@ func TestDownloadAsset_ExactNameBeforeGlob(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(dest, odd)); string(got) != "odd" {
 		t.Errorf("%q", got)
 	}
-	if _, err := os.Stat(filepath.Join(dest, "tool1x.tar.gz")); err == nil {
+	if _, err := os.Stat(filepath.Join(dest, "tool1.tar.gz")); err == nil {
 		t.Error("the glob reading matched a second asset")
 	}
 }

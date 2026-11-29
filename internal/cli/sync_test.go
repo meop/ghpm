@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	golievendored "github.com/meop/golie/vendored"
+	"github.com/meop/golie/wedge"
+
 	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/faketool"
 	"github.com/meop/gitbin/internal/provider"
@@ -17,13 +20,43 @@ import (
 // fakeMallet stages a mallet script that records its args to a file alongside
 // it, then exits 0 — enough for shim.Create to succeed without a real wedge
 // install.
-func fakeMallet(t *testing.T) {
+func fakeMallet(t *testing.T) []byte {
 	t.Helper()
 	shimDir, err := store.ShimDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	faketool.Write(t, filepath.Join(shimDir, exeName("mallet")), `echo "$@" >> "$(dirname "$0")/mallet-args.txt"`)
+	return faketool.Write(t, filepath.Join(shimDir, exeName("mallet")), `echo "$@" >> "$(dirname "$0")/mallet-args.txt"`)
+}
+
+// serveFakeMallet makes wedge already installed, mallet in it being the fake
+// fakeMallet stands in, so add asks nothing of wedge's release page: on
+// windows the fake is an .exe with its script beside it, which a fetch, by
+// replacing the directory, would lose
+func serveFakeMallet(t *testing.T) {
+	t.Helper()
+	r, err := wedge.Here()
+	if err != nil {
+		t.Skip(err)
+	}
+	shimDir, err := store.ShimDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mallet := exeName("mallet")
+	for _, name := range r.Files {
+		if name == mallet {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(shimDir, name), []byte("template\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fakeMallet(t)
+	if err := os.WriteFile(filepath.Join(shimDir, golievendored.VersionFile), []byte("1.0.0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	pointWedgeAt(t, faketool.Unreachable(t))
 }
 
 func names(assets []provider.Asset) []string {

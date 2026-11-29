@@ -53,8 +53,7 @@ func toolArchive(t *testing.T, name string) (file string, body []byte) {
 // an install from github.com records nothing
 func TestRunAdd_RecordsAProbedHostOnceInstalled(t *testing.T) {
 	e := newSourcesEnv(t)
-	serveWedgeRelease(t, "1.0.0", fakeMalletBody)
-	fakeMallet(t)
+	serveFakeMallet(t)
 	probe := fakegh.NewProbe()
 	probe.GHE("ghe2.example.com", "org/tool")
 	old := provider.ProbeClient

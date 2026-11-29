@@ -24,8 +24,7 @@ func sumOf(b []byte) string {
 func installEnv(t *testing.T) *sourcesEnv {
 	t.Helper()
 	e := newSourcesEnv(t)
-	serveWedgeRelease(t, "1.0.0", fakeMalletBody)
-	fakeMallet(t)
+	serveFakeMallet(t)
 	yes = true
 	t.Cleanup(func() { yes = false; skipHashCheck = false })
 	ui.SetInput(strings.NewReader(strings.Repeat("\n", 20)))
