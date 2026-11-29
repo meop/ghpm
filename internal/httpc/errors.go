@@ -18,8 +18,6 @@ var (
 	ErrRateLimited = errors.New("rate limited")
 	ErrAuthFailed  = errors.New("the host turned the token away")
 	ErrNotFound    = errors.New("not found")
-	// ErrServer is a 5xx: the host failed, and a smaller request may not
-	ErrServer = errors.New("server error")
 )
 
 // RateLimitError is a host turning requests away for their number. It is what
@@ -99,8 +97,6 @@ func StatusError(host string, token bool, code int, h http.Header, path, message
 		return fmt.Errorf("%w: %s", ErrAuthFailed, what)
 	case code == http.StatusNotFound:
 		return fmt.Errorf("%w: %s", ErrNotFound, what)
-	case code >= 500:
-		return fmt.Errorf("%w: %s", ErrServer, what)
 	}
 	return errors.New(what)
 }

@@ -3,11 +3,13 @@ package gh
 import (
 	"context"
 	"encoding/json"
-	"github.com/meop/gitbin/internal/fakegh"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/fakegh"
+	"github.com/meop/gitbin/internal/provider"
 )
 
 func TestBuildBatchQuery_Floating(t *testing.T) {
@@ -50,13 +52,13 @@ func TestBuildBatchQuery_Pinned(t *testing.T) {
 	query := buildBatchQuery(items, aliases, ownerMap)
 
 	if !strings.Contains(query, `refPrefix: "refs/tags/", query: "v14."`) {
-		t.Error("expected v-prefixed refs query for pinned major")
+		t.Error("expected the template's prefix and the major in the refs query")
 	}
-	if !strings.Contains(query, `refPrefix: "refs/tags/", query: "14."`) {
-		t.Error("expected non-v refs query for pinned major")
+	if strings.Count(query, "refs(") != 1 {
+		t.Errorf("one refs query, not a v-prefixed and a bare one: %s", query)
 	}
-	if !strings.Contains(query, "latestRelease") {
-		t.Error("expected latestRelease for pinned packages, whose tag prefix the pin prefers")
+	if strings.Contains(query, "latestRelease") {
+		t.Error("a pin reads no latest release: the template says which tags are its own")
 	}
 }
 
@@ -64,19 +66,22 @@ func TestBuildBatchQuery_PinnedMinor(t *testing.T) {
 	c, _ := config.ParseConstraint("0.70")
 	items := []BatchItem{
 		{Key: "fzf@0.70", Source: "github.com/junegunn/fzf", Pin: c},
+		{Key: "jq@1.7", Source: "github.com/jqlang/jq", Pin: config.Constraint{Level: config.PinMinor, Major: 1, Minor: 7, Raw: "1.7"}, Spec: provider.Spec{Tag: "jq-{version}"}},
+		{Key: "biome@2", Source: "github.com/biomejs/biome", Pin: config.Constraint{Level: config.PinMajor, Major: 2, Minor: -1, Raw: "2"}, Spec: provider.Spec{Tag: "@biomejs/biome@{version}"}},
 	}
-	aliases := []string{"r0"}
+	aliases := []string{"r0", "r1", "r2"}
 	ownerMap := map[string][2]string{
 		"r0": {"junegunn", "fzf"},
+		"r1": {"jqlang", "jq"},
+		"r2": {"biomejs", "biome"},
 	}
 
 	query := buildBatchQuery(items, aliases, ownerMap)
 
-	if !strings.Contains(query, `refPrefix: "refs/tags/", query: "v0.70."`) {
-		t.Error("expected v-prefixed refs query for pinned minor")
-	}
-	if !strings.Contains(query, `refPrefix: "refs/tags/", query: "0.70."`) {
-		t.Error("expected non-v refs query for pinned minor")
+	for _, want := range []string{`query: "v0.70."`, `query: "jq-1.7."`, `query: "@biomejs/biome@2."`} {
+		if !strings.Contains(query, want) {
+			t.Errorf("expected %s in %s", want, query)
+		}
 	}
 }
 
@@ -102,105 +107,115 @@ func TestBuildBatchQuery_Mixed(t *testing.T) {
 	}
 }
 
-func TestExtractTag_Floating(t *testing.T) {
-	raw := `{"latestRelease":{"tagName":"v1.2.3"}}`
+func item(pin, tmpl string) BatchItem {
+	it := BatchItem{Key: "k", Source: "github.com/o/r", Spec: provider.Spec{Tag: config.TagTemplate(tmpl)}}
+	if pin != "" {
+		it.Pin, _ = config.ParseConstraint(pin)
+	}
+	return it
+}
+
+func refsOf(t *testing.T, raw string) releaseField {
+	t.Helper()
 	var rf releaseField
 	if err := json.Unmarshal([]byte(raw), &rf); err != nil {
 		t.Fatal(err)
 	}
-	tag, err := extractTag(rf, config.Constraint{})
-	if err != nil {
-		t.Fatal(err)
+	return rf
+}
+
+func TestExtractTag_Floating(t *testing.T) {
+	tag, err := extractTag(refsOf(t, `{"latestRelease":{"tagName":"v1.2.3"}}`), item("", ""))
+	if err != nil || tag != "v1.2.3" {
+		t.Errorf("got %q, %v, want v1.2.3", tag, err)
 	}
-	if tag != "v1.2.3" {
-		t.Errorf("got %q, want v1.2.3", tag)
+}
+
+func TestExtractTag_FloatingOfAnotherTemplateNeedsTags(t *testing.T) {
+	if _, err := extractTag(refsOf(t, `{"latestRelease":{"tagName":"16.0.0"}}`), item("", "")); !errors.Is(err, errNeedTags) {
+		t.Errorf("a latest that is not one of the template's: %v", err)
+	}
+	if _, err := extractTag(refsOf(t, `{"latestRelease":{"tagName":"v2.0.0-rc.1"}}`), item("", "")); !errors.Is(err, errNeedTags) {
+		t.Errorf("a latest that names a prerelease: %v", err)
+	}
+	tag, err := extractTag(refsOf(t, `{"latestRelease":{"tagName":"16.0.0"}}`), item("", "{version}"))
+	if err != nil || tag != "16.0.0" {
+		t.Errorf("%q, %v", tag, err)
 	}
 }
 
 func TestExtractTag_Pinned(t *testing.T) {
-	raw := `{"vRefs":{"nodes":[{"name":"v1.3.0"},{"name":"v1.2.0"},{"name":"v1.1.0"}]}}`
-	var rf releaseField
-	if err := json.Unmarshal([]byte(raw), &rf); err != nil {
-		t.Fatal(err)
-	}
-	c, _ := config.ParseConstraint("1")
-	tag, err := extractTag(rf, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if tag != "v1.3.0" {
-		t.Errorf("got %q, want v1.3.0 (highest matching v1.x)", tag)
+	rf := refsOf(t, `{"tagRefs":{"nodes":[{"name":"v1.3.0"},{"name":"v1.2.0"},{"name":"v1.1.0"}]}}`)
+	tag, err := extractTag(rf, item("1", ""))
+	if err != nil || tag != "v1.3.0" {
+		t.Errorf("got %q, %v, want v1.3.0 (highest matching v1.x)", tag, err)
 	}
 }
 
 func TestExtractTag_PinnedSkipsPrerelease(t *testing.T) {
-	raw := `{"vRefs":{"nodes":[{"name":"v1.4.0-rc.1"},{"name":"v1.3.0"},{"name":"v1.2.0"}]}}`
-	var rf releaseField
-	if err := json.Unmarshal([]byte(raw), &rf); err != nil {
-		t.Fatal(err)
-	}
-	c, _ := config.ParseConstraint("1")
-	tag, err := extractTag(rf, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if tag != "v1.3.0" {
-		t.Errorf("got %q, want v1.3.0 (skipping rc pre-release)", tag)
+	rf := refsOf(t, `{"tagRefs":{"nodes":[{"name":"v1.4.0-rc.1"},{"name":"v1.3.0"},{"name":"v1.2.0"}]}}`)
+	tag, err := extractTag(rf, item("1", ""))
+	if err != nil || tag != "v1.3.0" {
+		t.Errorf("got %q, %v, want v1.3.0 (skipping rc pre-release)", tag, err)
 	}
 }
 
-func TestExtractTag_PinnedMergesVAndNonV(t *testing.T) {
-	raw := `{"nvRefs":{"nodes":[{"name":"1.3.0"},{"name":"1.2.0"}]}}`
-	var rf releaseField
-	if err := json.Unmarshal([]byte(raw), &rf); err != nil {
-		t.Fatal(err)
+func TestExtractTag_PinnedTakesOnlyTheTemplatesTags(t *testing.T) {
+	rf := refsOf(t, `{"tagRefs":{"nodes":[{"name":"v3.18.0"},{"name":"zcode-cli-v3.17.2"},{"name":"v3.17.2"},{"name":"zcode-cli-v3.18.0-alpha.1"}]}}`)
+	tag, err := extractTag(rf, item("3", "zcode-cli-v{version}"))
+	if err != nil || tag != "zcode-cli-v3.17.2" {
+		t.Errorf("got %q, %v, want zcode-cli-v3.17.2", tag, err)
 	}
-	c, _ := config.ParseConstraint("1")
-	tag, err := extractTag(rf, c)
-	if err != nil {
-		t.Fatal(err)
+	tag, err = extractTag(rf, item("3", ""))
+	if err != nil || tag != "v3.18.0" {
+		t.Errorf("got %q, %v, want v3.18.0", tag, err)
 	}
-	if tag != "1.3.0" {
-		t.Errorf("got %q, want 1.3.0 (non-v prefix repo)", tag)
+	rf = refsOf(t, `{"tagRefs":{"nodes":[{"name":"1.3.0"},{"name":"1.2.0"}]}}`)
+	if _, err := extractTag(rf, item("1", "")); err == nil {
+		t.Error("a bare tag is not of the default template")
+	}
+	if tag, err := extractTag(rf, item("1", "{version}")); err != nil || tag != "1.3.0" {
+		t.Errorf("%q, %v", tag, err)
 	}
 }
 
 func TestExtractTag_PinnedNoMatch(t *testing.T) {
-	raw := `{"vRefs":{"nodes":[{"name":"v1.0.0"}]}}`
-	var rf releaseField
-	if err := json.Unmarshal([]byte(raw), &rf); err != nil {
-		t.Fatal(err)
-	}
-	c, _ := config.ParseConstraint("99")
-	_, err := extractTag(rf, c)
-	if err == nil {
-		t.Error("expected error when no matching release")
+	rf := refsOf(t, `{"tagRefs":{"nodes":[{"name":"v1.0.0"}]}}`)
+	_, err := extractTag(rf, item("99", ""))
+	if !errors.Is(err, provider.ErrNoMatch) {
+		t.Errorf("expected no-match when no matching release: %v", err)
 	}
 }
 
 func TestExtractTag_NoLatestRelease(t *testing.T) {
-	raw := `{}`
-	var rf releaseField
-	if err := json.Unmarshal([]byte(raw), &rf); err != nil {
-		t.Fatal(err)
-	}
-	_, err := extractTag(rf, config.Constraint{})
+	_, err := extractTag(releaseField{}, item("", ""))
 	if err == nil {
 		t.Error("expected error when no latest release")
 	}
 }
 
-// TestBatchLatestVersions_SurfacesGraphQLError is the regression test for a
-// real gap: the response's top-level "errors" array was decoded into
-// graphQLResponse.Errors but never read, so an item whose alias was missing
-// from "data" (a per-query GraphQL failure — bad repo name, missing scope,
-// server-side rate limit — while the request itself still answers 200) fell
-// through to a generic "no data for %s" message. That not only threw away the
-// real reason but could hide a rate limit from gh.IsRateLimited's substring
-// check downstream, since the generic message never contains "rate limit".
-// TestExecuteBatch_InvalidSourceSkipped confirms one item with a malformed
-// Source doesn't take the whole batch down — it fails on its own, and other
-// items are still queried and resolved normally.
+// a repo whose latest release is another's gets its newest tag of the template by a tag query
+func TestBatch_GraphQLLatestThatIsNotTheTemplatesAsksTheTags(t *testing.T) {
+	s := fakeAPI(t)
+	s.GraphQL = func(string) (int, string) {
+		return 200, `{"data":{"r0":{"latestRelease":{"tagName":"dua-core-v3.3.0"}},"r1":{"latestRelease":{"tagName":"16.0.0"}}}}`
+	}
+	s.AddRelease("o/dua", fakegh.Release{Tag: "v2.43.0"})
+	s.AddRelease("o/dua", fakegh.Release{Tag: "v2.9.0"})
+	s.AddRelease("o/dua", fakegh.Release{Tag: "dua-core-v3.3.0"})
+	s.AddRelease("o/plain", fakegh.Release{Tag: "16.0.0"})
+	res := BatchLatestVersions(context.Background(), []BatchItem{
+		{Key: "dua", Source: "github.com/o/dua"},
+		{Key: "plain", Source: "github.com/o/plain"},
+	}, "")
+	if res[0].Err != nil || res[0].LatestTag != "v2.43.0" {
+		t.Errorf("%+v", res[0])
+	}
+	if res[1].Err == nil || !strings.Contains(res[1].Err.Error(), `tag = "{version}"`) {
+		t.Errorf("the tags that fit nothing say what entry would: %+v", res[1])
+	}
+}
+
 func TestExecuteBatch_InvalidSourceSkipped(t *testing.T) {
 	fakeGraphQL(t, 200, `{"data":{"r0":{"latestRelease":{"tagName":"v1.0.0"}}}}`)
 
@@ -297,56 +312,6 @@ func TestBatchLatestVersions_SurfacesGraphQLError(t *testing.T) {
 	}
 	if strings.Contains(results[0].Err.Error(), "no data for") {
 		t.Errorf("expected the real error, not the generic fallback, got: %v", results[0].Err)
-	}
-}
-
-func TestExtractTag_PinnedPrefersTheLatestReleasesPrefix(t *testing.T) {
-	// a fork keeps its upstream's v<semver> tags beside its own releases' tags
-	raw := `{"latestRelease":{"tagName":"zcode-cli-v3.17.2"},
-		"vRefs":{"nodes":[{"name":"v3.18.0"},{"name":"zcode-cli-v3.17.2"},{"name":"v3.17.2"},{"name":"zcode-cli-v3.18.0-alpha.1"}]}}`
-	var rf releaseField
-	if err := json.Unmarshal([]byte(raw), &rf); err != nil {
-		t.Fatal(err)
-	}
-	c, _ := config.ParseConstraint("3")
-	tag, err := extractTag(rf, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if tag != "zcode-cli-v3.17.2" {
-		t.Errorf("got %q, want zcode-cli-v3.17.2 (the latest release's stream, its newest stable)", tag)
-	}
-}
-
-func TestExtractTag_PinnedFallsBackPastTheLatestReleasesPrefix(t *testing.T) {
-	raw := `{"latestRelease":{"tagName":"zcode-cli-v2.0.0"},"vRefs":{"nodes":[{"name":"v3.18.0"}]}}`
-	var rf releaseField
-	if err := json.Unmarshal([]byte(raw), &rf); err != nil {
-		t.Fatal(err)
-	}
-	c, _ := config.ParseConstraint("3")
-	tag, err := extractTag(rf, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if tag != "v3.18.0" {
-		t.Errorf("got %q, want v3.18.0 when no tag of the latest release's stream matches the pin", tag)
-	}
-}
-
-func TestExtractTag_PinnedKeepsAPrefixedLatestStream(t *testing.T) {
-	raw := `{"latestRelease":{"tagName":"bun-v1.4.4"},"vRefs":{"nodes":[{"name":"bun-v1.3.13"},{"name":"bun-v1.3.2"}]}}`
-	var rf releaseField
-	if err := json.Unmarshal([]byte(raw), &rf); err != nil {
-		t.Fatal(err)
-	}
-	c, _ := config.ParseConstraint("1.3")
-	tag, err := extractTag(rf, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if tag != "bun-v1.3.13" {
-		t.Errorf("got %q, want bun-v1.3.13", tag)
 	}
 }
 

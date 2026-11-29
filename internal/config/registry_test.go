@@ -119,6 +119,9 @@ func TestParseRegistryFile_RefusesWhatItDoesNotKnow(t *testing.T) {
 		{"pkg entry not a table", "[pkg]\nfzf = \"github.com/junegunn/fzf\"\n", "pkg.fzf is not a table"},
 		{"host without provider", "[host.\"h.example\"]\n", "provider"},
 		{"unsupported provider", "[host.\"h.example\"]\nprovider = \"gitea\"\n", "provider"},
+		{"tag without a version", "[pkg.jq]\nsource = \"github.com/jqlang/jq\"\ntag = \"jq-\"\n", "malformed x.toml: pkg.jq: tag \"jq-\" must contain {version} exactly once"},
+		{"tag with two versions", "[pkg.jq]\nsource = \"github.com/jqlang/jq\"\ntag = \"{version}-{version}\"\n", "pkg.jq: tag"},
+		{"pointer with a path", "[pkg.llama]\nsource = \"github.com/ggml-org/llama.cpp\"\npointer = \"a/nightly-tag.txt\"\n", "pkg.llama: pointer"},
 	}
 	for _, c := range cases {
 		_, err := parseRegistryFile([]byte(c.body), "x.toml")
@@ -148,6 +151,57 @@ source = "github.com/junegunn/fzf"
 	}
 	if got := f.pkgs["fzf"].Aliases; len(got) != 0 {
 		t.Errorf("an entry without aliases has none: got %v", got)
+	}
+}
+
+func TestParseRegistryFile_TagAndPointer(t *testing.T) {
+	f, err := parseRegistryFile([]byte(`
+[pkg.jq]
+source = "github.com/jqlang/jq"
+tag = "jq-{version}"
+
+[pkg.llama]
+source = "github.com/ggml-org/llama.cpp"
+pointer = "nightly-tag.txt"
+
+[pkg.fzf]
+source = "github.com/junegunn/fzf"
+`), "x.toml")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := f.pkgs["jq"]; got.Tag != "jq-{version}" || got.Pointer != "" {
+		t.Errorf("jq: %+v", got)
+	}
+	if got := f.pkgs["llama"]; got.Tag != "" || got.Pointer != "nightly-tag.txt" {
+		t.Errorf("llama: %+v", got)
+	}
+	if got := f.pkgs["fzf"]; got.Tag != "" || got.Pointer != "" || got.Tag.String() != "v{version}" {
+		t.Errorf("an entry with neither has the defaults: %+v", got)
+	}
+}
+
+func TestRegistry_SpecFor(t *testing.T) {
+	var reg Registry
+	reg.Add("jq", RegistryEntry{Source: "github.com/jqlang/jq", Tag: "jq-{version}"})
+	reg.Add("jq", RegistryEntry{Source: "gitlab.com/x/jq"})
+	reg.Add("llama", RegistryEntry{Source: "github.com/ggml-org/llama.cpp", Pointer: "nightly-tag.txt"})
+	reg.Add("llama", RegistryEntry{Source: "github.com/ggml-org/llama.cpp", Tag: "b{version}", Pointer: "other.txt"})
+
+	if got := reg.SpecFor("jq", "github.com/jqlang/jq"); got.Tag != "jq-{version}" {
+		t.Errorf("by name and source: %+v", got)
+	}
+	if got := reg.SpecFor("jq", "gitlab.com/x/jq"); got != (Spec{}) {
+		t.Errorf("another source of the name has its own entry: %+v", got)
+	}
+	if got := reg.SpecFor("jqq", "github.com/jqlang/jq"); got.Tag != "jq-{version}" {
+		t.Errorf("by source alone: %+v", got)
+	}
+	if got := reg.SpecFor("jq", "github.com/other/jq"); got != (Spec{}) {
+		t.Errorf("a source the registry does not have gets the defaults: %+v", got)
+	}
+	if got := reg.SpecFor("llama", "github.com/ggml-org/llama.cpp"); got.Pointer != "nightly-tag.txt" || got.Tag != "b{version}" {
+		t.Errorf("the same source twice is one entry, the first's fields kept and the blanks filled: %+v", got)
 	}
 }
 

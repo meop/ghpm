@@ -46,7 +46,7 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	items := buildBatchItems(matched, manifest.Sources)
+	items := buildBatchItems(matched, manifest.Sources, ci.registry)
 	if len(items) == 0 {
 		print(msgAllUpToDate)
 		return nil

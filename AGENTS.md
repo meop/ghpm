@@ -87,12 +87,16 @@ itself enough to publish a real public release within about a minute.
   provider has taken it)
 - `internal/config/` — manifest (JSON; golie's: `Sources`, `Extracts` and `Hosts`), settings (`config.toml`, whose
   unknown keys are warned of once on stderr and ignored, `registry_sources`), the registry (`registry.go`: every
-  `*.toml` under `registry/`, each with only `pkg` and `host` tables — `[pkg.<name>]` with `source`, `descr` and
-  optional `aliases`, `[host."<h>"]` with `provider`; `parseRegistryFile` refuses any other key, a missing `source` or a
-  provider that is not `github`/`gitlab`, since the registry and gitbin change together; `LoadRegistry` merges the files
-  into a `Registry` — a name's distinct sources in file order, the hosts the files agree on, and a `HostConflict` for
-  each host they do not), bare-name resolution (`CanonicalName`, `LookupSources`), the two name-matching primitives
-  (`match.go`: `SameName`, `WordStartsWith`), semver, file locking
+  `*.toml` under `registry/`, each with only `pkg` and `host` tables — `[pkg.<name>]` with `source`, `descr`, optional
+  `aliases`, optional `tag` (the tag template) and optional `pointer`, `[host."<h>"]` with `provider`;
+  `parseRegistryFile` refuses any other key, a missing `source`, a `tag` that has not one `{version}`, a `pointer` that
+  is not a file name, or a provider that is not `github`/`gitlab`, since the registry and gitbin change together;
+  `LoadRegistry` merges the files into a `Registry` — a name's distinct sources in file order, the hosts the files agree
+  on, and a `HostConflict` for each host they do not; `Registry.SpecFor(name, source)` is the entry's `Spec`, looked up
+  live wherever a release is asked for, the zero `Spec` for a package the registry does not have), `tagtmpl.go`
+  (`TagTemplate`: `Prefix`, `Format(version)`, `Parse(tag)` — the one place a tag template is read; the empty template
+  is `v{version}` — and `Spec{Tag, Pointer}`), bare-name resolution (`CanonicalName`, `LookupSources`), the two
+  name-matching primitives (`match.go`: `SameName`, `WordStartsWith`), semver, file locking
 - `internal/provider/` — what gitbin asks of a release host, in **full sources** (`github.com/sharkdp/bat`,
   `gitlab.com/group/subgroup/project`; `SplitSource` gives host and path, a path of two or more components). The
   `Provider` interface and the shared `Release`, `Asset`, `BatchItem` and `BatchResult` types; `ReleaseFor` (the release
@@ -108,9 +112,14 @@ itself enough to publish a real public release within about a minute.
   `ProbeUser` is the same probe by token (`GET /api/v4/user`, then `/api/v3/user`) for a host not yet known, as `auth
   login` makes it. `router.go`: `Router` is the one `Provider` the commands hold; it sends each call to the provider its
   source's host speaks, and a batch to each provider in one call; `Login` gives the provider and the user a token
-  belongs to on a host. `pointer.go`: `ResolvePointer`. `checksum.go`: the one `sha256sum`-format parser
-  (`ParseChecksums`: `<hex>  <name>` and `<hex> *<name>`), `IsChecksumFile`, and `DigestChecksums` for a provider whose
-  API gives digests. `provider.go` also has the selection both providers share (`TagForVersion`, `BestMatching`).
+  belongs to on a host. `pointer.go`: `ResolvePointer` (follows the spec's `pointer` asset, once). `lookup.go`: the
+  lookups both providers share, over a `Finder` (the host's latest, a tag query by prefix, a release by tag): `Latest`,
+  `Matching`, `LatestTag`, `NewestTag`, `Newest`, `LinePrefix`, and `NoTagMatch`, the error for a project whose latest
+  is not one of the template's. `checksum.go`: the one `sha256sum`-format parser (`ParseChecksums`: `<hex>  <name>` and
+  `<hex> *<name>`), `IsChecksumFile`, and `DigestChecksums` for a provider whose API gives digests. `provider.go` has
+  `Spec` (config's), `ReleaseFor` (a version asked of a source: the latest, the tag the template makes of an exact
+  version, or the newest of a line) and `ReleaseAt` (a tag as given, as sync has it from an update check), both of which
+  follow the pointer; the providers do not.
 - `internal/resolve/` — what a typed name means, shared by `add`, `info`, `download` and `find` (rules under **Name
   matching**): `Resolver.Resolve` gives an `Outcome` (matches in host order, the hosts that failed, every host's
   `HostResult`); `Resolver.Find` is the same for a reading command.
@@ -120,23 +129,29 @@ itself enough to publish a real public release within about a minute.
   release's assets are its **links** (`release`): a name and a download URL, no size or digest; a name that is not a
   filename, or has no extension where the URL's does, is the URL's last part; image links and repeated names are left
   out. GitLab has no prerelease flag, so `config.IsPrerelease` on the tag decides, and `upcoming_release` ones are
-  skipped by the latest and by a pin (an exact tag still names one). The latest is the first stable of the list (not
-  `permalink/latest`, which would not skip prereleases). `Checksums` reads every release asset `IsChecksumFile` names
-  (`checksums.txt`, `SHA256SUMS`) with the shared `sha256sum` parser. Batches run through a bounded pool (`workers`).
-  Downloads are plain GETs of the link URL through the same client, so a token follows only to the link's own host; a
-  final response that is HTML or lands on `/users/sign_in` is an error, never the asset. A link's name is its URL's last
-  part only when that ends in a known file extension (`fileExts`). `provider.MatchAssets` picks the assets a download
-  names: an exact name first, a glob only when none is.
-- `internal/gh/` — the GitHub provider (`GitHub`, for github.com and GitHub Enterprise hosts): listing, picking,
-  fetching and downloading releases, through `internal/ghapi`. A source is `host/owner/repo` and the host picks the API.
-  A batch of update checks goes to GraphQL for github.com when there is a token, and otherwise, and for every other
-  host, to one REST lookup per item through a bounded pool (`restWorkers`). The checks use `cache_ttl` as the age under
-  which a kept answer is used without asking. `latest_release.go` chooses a concurrent release stream generically:
-  ordinary `v<semver>` tags rank above `<name>-v<semver>`, which rank above `b<number>` build tags; unknown styles
-  retain GitHub's default release. A batch major/minor pin (`extractTag`) takes, among the tags it matches, those with
-  the prefix of the repo's latest release, as an exact pin does (`provider.TagForVersion`), so a fork's own
-  `<name>-v<semver>` releases win over its upstream's copied `v<semver>` tags, and a second product's tags
-  (`dua-core-v`) don't outbid the main stream. `Checksums` is the API's asset `digest`.
+  skipped by the latest and by a pin (an exact tag still names one). The latest is `releases/permalink/latest` (one
+  request, a 302 to the release, followed), taken when it is not upcoming and its tag is one of the spec's template and
+  names no prerelease (`provider.Latest`); otherwise the tag list is searched for the template's prefix
+  (`repository/tags?search=^<prefix>`, client-go's `Tags.ListTags`, paged to `maxTagPages`) and the newest stable tag
+  with a release is fetched. A 404 on the permalink is the project having no release; a rate limit or server error is
+  the answer. A pin is the same tag query with its line in the prefix, and a release is fetched by tag. No release list
+  is read. `Checksums` reads every release asset `IsChecksumFile` names (`checksums.txt`, `SHA256SUMS`) with the shared
+  `sha256sum` parser. Batches run through a bounded pool (`workers`). Downloads are plain GETs of the link URL through
+  the same client, so a token follows only to the link's own host; a final response that is HTML or lands on
+  `/users/sign_in` is an error, never the asset. A link's name is its URL's last part only when that ends in a known
+  file extension (`fileExts`). `provider.MatchAssets` picks the assets a download names: an exact name first, a glob
+  only when none is.
+- `internal/gh/` — the GitHub provider (`GitHub`, for github.com and GitHub Enterprise hosts): looking up, fetching and
+  downloading releases, through `internal/ghapi`. A source is `host/owner/repo` and the host picks the API. A batch of
+  update checks goes to GraphQL for github.com when there is a token, and otherwise, and for every other host, to one
+  REST lookup per item through a bounded pool (`restWorkers`). The checks use `cache_ttl` as the age under which a kept
+  answer is used without asking. A floating latest is `releases/latest` (one request: newest non-draft, non-prerelease),
+  taken when its tag is one of the spec's template; otherwise the tags starting with the template's prefix are asked for
+  by `git/matching-refs/tags/<prefix>` (paged to `maxTagPages`), and the newest stable one with a release is fetched by
+  `releases/tags/<tag>` (`provider.Latest`). A pin is the same query with its line in the prefix. An exact tag is
+  fetched as given. No release list is read. The GraphQL batch asks `latestRelease` for a floating item (and the REST
+  tag query when that tag is not the template's) and one `refs` query, by the template's prefix and the line, for a pin
+  (`extractTag`). `Checksums` is the API's asset `digest`.
 - `internal/ghapi/` — every request to GitHub's API, through go-gh's HTTP client (`github.com/cli/go-gh/v2/pkg/api`),
   never the `gh` binary and never gh's config. The `...For(host)` calls go to a host's API (`APIBase`: github.com's, a
   GHE.com tenant's, or `<host>/api/v3`) with go-gh's `Host` option set to that host, so each host has its own client and
@@ -166,22 +181,24 @@ itself enough to publish a real public release within about a minute.
   API; every other host none; a provider of "" is a host not yet known, which gets either's), else the file
   `~/.gitbin/token/<host>` (`store.TokenDir`). `Save` writes the file 0600 in a 0700 directory by rename, `Remove`,
   `Hosts` lists the files. A host that cannot name a file (separators, a colon) is refused.
-- `internal/fakegh/` — a fake GitHub API on `httptest` for tests: releases and assets, repo files and GraphQL, answered
-  from what the test sets, with `Fail` (and `FailHeaders`, for a rate limit's or a redirect's) to inject an answer.
-  `New` points `ghapi` at it with a token in `GH_TOKEN` (and clears the other token variables); it takes that token as a
-  Bearer, `Open` lets a request with none through, GraphQL is never open, and releases carry an `ETag` and answer `304`
-  (`NotModified` counts them). `Host(name)` is a GitHub Enterprise host on the same server, with its own releases, calls
-  and `Fail`; it takes no token unless its `Token` is set, and every `Authorization` a server is sent is in `Auth`,
-  which a test asserts empty or exactly its own. `Probe` stands in for the hosts a provider probe asks (`GitLab`, `GHE`,
-  `Up`, `Status`, and `GitLabUser`/`GHEUser` for the token probe of `auth login`; a host it was not told of does not
-  answer): install `Probe.Client()` as `provider.ProbeClient`.
+- `internal/fakegh/` — a fake GitHub API on `httptest` for tests: releases and assets (`releases/latest`,
+  `releases/tags/<tag>`), tags (`git/matching-refs/tags/<prefix>`, the releases' and any `Tags` with no release), repo
+  files and GraphQL, answered from what the test sets, with `Fail` (and `FailHeaders`, for a rate limit's or a
+  redirect's) to inject an answer. `New` points `ghapi` at it with a token in `GH_TOKEN` (and clears the other token
+  variables); it takes that token as a Bearer, `Open` lets a request with none through, GraphQL is never open, and
+  releases carry an `ETag` and answer `304` (`NotModified` counts them). `Host(name)` is a GitHub Enterprise host on the
+  same server, with its own releases, calls and `Fail`; it takes no token unless its `Token` is set, and every
+  `Authorization` a server is sent is in `Auth`, which a test asserts empty or exactly its own. `Probe` stands in for
+  the hosts a provider probe asks (`GitLab`, `GHE`, `Up`, `Status`, and `GitLabUser`/`GHEUser` for the token probe of
+  `auth login`; a host it was not told of does not answer): install `Probe.Client()` as `provider.ProbeClient`.
 - `internal/fakegitlab/` — the same for GitLab: releases per project (nested groups) whose assets are links to downloads
   from the same server (`Asset.Redirect` sends one elsewhere), `Upcoming` releases, extra `Links`, `Token`, `Open`,
   `Fail`/`FailHeaders`, `Auth`, `NotModified` and `Host(name)` for a self-managed host. `New` serves gitlab.com and
   points `gitlab.APIBase` at it. In `internal/cli` tests, `fakeAPI` starts one beside the fake GitHub (`fakeGL`), so no
   lookup of gitlab.com leaves the machine.
 - `internal/asset/` — asset scoring/selection, extraction, binary/font discovery, name conflict resolution; `prompt.go`
-  has shared selection-read helpers
+  has shared selection-read helpers and `Unattended`; `template.go` is the `{version}`/`{os}`/`{arch}` templates of
+  asset names and bin paths (`Templatize`, `MatchTemplate`)
 - `golie/ui` (not in this repo; see **golie** below) — the single sink for all console output and prompts (deferred
   separators, styled lines, tables, confirm/select reads, `ErrSkip` sentinel). Imports no other internal package; color
   is injected via `SetColorResolver`. `Interactive()` gates anything that would otherwise prompt (e.g. the numbered pick
@@ -357,22 +374,44 @@ asked. The shared `selectAndNameBins` / `selectAndNameFonts` (in `cli/helpers.go
 flow used by both `add` and `sync`'s reprompt path, and return the **declined** keys (discovered minus selected) for the
 manifest.
 
+**Tag templates and lookups** — what a project's tags look like is the registry's `tag`, not code (`config.TagTemplate`,
+`Registry.SpecFor`; the default is `v{version}`). A release is found only by a direct endpoint or a prefix-matched tag
+query: the host's latest when its tag is the template's (`provider.Latest`), else the newest stable tag with the
+template's prefix that has a release; an exact pin is `Format(version)` fetched by tag; a major/minor pin is the prefix
+plus `<major>.` or `<major>.<minor>.`, the best tag that `Parse`s and `Matches`, fetched by tag, the next one if that
+tag has no release. A latest that is not the template's and finds no tag that is, fails with `provider.NoTagMatch`,
+which names the entry that would fit. A tag is a version only if what is between the template's text is one (`Parse`).
+The `Spec` is looked up live at add, sync, outdated and info time and passed down with the source; nothing is kept in
+the manifest.
+
+**Asset and bin templates** — what the manifest keeps of the choices (`assets`, `bin`, `bin_declined` strings, no schema
+change) is `asset.Templatize` of them: the release's version as it is in the name (after any `v`), and the host's os and
+arch as the matcher knows them, as `{version}`, `{os}`, `{arch}`, only when `MatchTemplate` gives the name back. The
+version is that of the tag the assets hang off (`Release.DownloadTag`), so a pointer hop is no obstacle. Sync expands
+them for the new release (`resolvePriorAsset`, `expandBinKeys`), where `{os}` and `{arch}` are any spelling the matcher
+knows for the host, in any case. A string with no placeholder is an older manifest's, and is found by hint.
+`selectAndNameBins` names the only executable of a package's assets for the package.
+
+**Unattended** — `asset.Unattended` (set by `cli` to `--yes` or no terminal, including `--non-interactive`) makes every
+`asset` prompt take its automatic answer or fail naming the package and the candidates, so no command waits on stdin it
+cannot get an answer from: an asset that was picked, the only compatible one, the bins named for the package, all fonts
+on offer; several assets that fit, executables none of which is named for the package, or a shim or font name taken, are
+errors.
+
 **Version pinning** (`config.ParseConstraint`/`Constraint.Matches`, `gh.GetReleaseByTag`) accepts either a bare version
 (`14`, `14.1`, `14.1.0`) or a full literal release tag (`bun-v1.2.3.4`, `b1234`) as pin input — `ParseConstraint` strips
 any leading junk via `version.SplitJunk`, not just a `v` prefix, so typing the project's actual tag works too. A
-major/minor pin (`FindLatestMatching`) lists every release and numeric-compares via `Constraint.Matches` (also
-junk-tolerant), so no tag-string guessing is needed there. Each manifest entry records its release's tag as the repo
-spells it (`tag`), and renew fetches that tag; an entry from before tags were recorded is found by its version and gets
-its tag then. An exact pin (3+ dot components) looks up one release (`GetReleaseByTag`): a real tag is used as given
-(sync re-fetching the latest it found), and a version is the release whose tag is that version under any prefix, found
-in the release list (`provider.TagForVersion`): `v1.2`, `rust-v1.2` (codex), `bun-v1.2`, `b1234` (llama.cpp),
-`jq-1.8.1`. Where two tags carry the version, as two products of one repo can, the one with the prefix of the latest
-stable release wins. **Pre-releases**: a tag with a pre-release part after its version (`-rc.1`, `config.IsPrerelease`)
-is skipped by every major/minor pin, whether or not GitHub flags the release, and floating follows GitHub's latest,
-which is never a flagged pre-release; only an exact pin (a full version like `3.18.0-rc.1`, or the tag itself) names
-one. `config.CompareVersions` and `config.Matches` (does a tag satisfy a pin) are gitbin's own, in semver precedence (a
-release above its pre-releases, `rc.2` above `rc.1`, build metadata ignored), so `sync` moves from `3.18.0-rc.2` to
-`3.18.0`; golie keeps only pin parsing and junk-stripping, which its `manifest` and `layout` build on.
+major/minor pin (`FindLatestMatching`) takes the tags of its line from a prefix query and numeric-compares via
+`Constraint.Matches` (also junk-tolerant). Each manifest entry records its release's tag as the repo spells it (`tag`),
+and renew fetches that tag; an entry from before tags were recorded is found by its version and gets its tag then. An
+exact pin (3+ dot components) looks up one release (`GetReleaseByTag`): the tag is the template's `Format` of the
+version (`v1.2.3`, `rust-v1.2.3` (codex), `bun-v1.2.3`, `jq-1.8.1`), and a real tag passed on (sync re-fetching the
+latest it found) is used as given. **Pre-releases**: a tag with a pre-release part after its version (`-rc.1`,
+`config.IsPrerelease`) is skipped by every major/minor pin, whether or not GitHub flags the release, and floating
+follows GitHub's latest, which is never a flagged pre-release; only an exact pin (a full version like `3.18.0-rc.1`, or
+the tag itself) names one. `config.CompareVersions` and `config.Matches` (does a tag satisfy a pin) are gitbin's own, in
+semver precedence (a release above its pre-releases, `rc.2` above `rc.1`, build metadata ignored), so `sync` moves from
+`3.18.0-rc.2` to `3.18.0`; golie keeps only pin parsing and junk-stripping, which its `manifest` and `layout` build on.
 
 **Name matching** — a typed term is put to a name one of two ways, and which depends only on what the command does. The
 rule is wut's (`docs/COMMANDS.md` there) so a name behaves the same in both tools. A command that **acts** (`add`,
@@ -444,30 +483,31 @@ carry both even when they came from different assets.
 **Sync** — batch version check → **slim outdated gate table** (name/version/update/pin/source) → confirm (the user can
 bail before any release fetch or download is spent). Only after opt-in does it prompt: per package, fetch release and
 re-resolve the stored asset set **all-or-nothing** by hint — if every stored asset still maps to a single, distinct
-asset in the new release (`resolvePriorAssets` via `asset.ResolveByHint`, hint-only, no scoring guess), the prior
-selection carries over silently. Matching tolerates exactly one token differing by a version/build bump
-(`llama-b1234-...` → `llama-b1245-...`, or a bare `0.1.0` → `0.2.0`) — same leading/trailing junk either side of the
-digits (`version.SplitJunk`), order-independent across the rest of the tokens — but only when that new digit run is
-actually the release's own version; a differing token that doesn't land on the release's version is a packaging
-inconsistency, not a bump, and is rejected like any other mismatch. The moment the mapping breaks (an asset renamed,
-gone, now ambiguous, bumped to some other version, or two collapsing onto one) the whole set is discarded and the
-package falls back to add's fresh multi-select over the full candidate list (a skipped package drops out) → flat
-parallel download (every chosen asset across every ready package in one numParallel-wide pool, not nested per-package) +
-per-package parallel overlay-extract → **bins and fonts carry-vs-reprompt by full discovered set**: compare the freshly
-discovered bin (resp. font) keys against `PackageEntry.DiscoveredBins`/`DiscoveredFonts` (selected + declined from the
-manifest), tolerating a casing-only rename on either side (`sameKeySetFold`, `cli/helpers.go`) — a release re-casing a
-file (e.g. `...regular.ttf` → `...Regular.ttf`) shouldn't force a reprompt for bins or fonts alike. Identical aside from
-case → layout unchanged, so the prior selection and shim/font names carry over **silently** (nothing the user chose
-changed; shims are merely re-pointed at the new version — silence is correct _only_ here); since bin/font paths are
-case-sensitive on disk, the stored `bin`/`font`/`bin_declined`/`font_declined` paths are still silently re-pointed at
-the newly discovered casing. Any other difference (a real rename, extension change, or membership change) → the package
-is reprompted from scratch via the shared `selectAndNameBins` / `selectAndNameFonts` — the same fresh flow `add` uses,
-**including the rename prompt**; no prior shim/font name is ever reused silently once we reprompt. → write manifest
-(selected `bin`/`font` **and** `bin_declined`/`font_declined`) for each package that fully succeeded, rolling back and
-leaving the entry untouched for each that did not → per-package `bin`/`font` child lines and a `✓ updated N` completion
-line. The gate table is built from the version check alone, so it precedes all prompting. No "here's what happened"
-summary table — the gate (preview) plus the per-package child lines and the `✓` count are enough to show the work
-completed.
+asset in the new release (`resolvePriorAssets`: a stored name is a template, `asset.MatchTemplate`, which names the
+asset by the new version and this host; a name with no placeholder, as an older manifest has, is found by
+`asset.ResolveByHint`, hint-only, no scoring guess), the prior selection carries over silently. Matching tolerates
+exactly one token differing by a version/build bump (`llama-b1234-...` → `llama-b1245-...`, or a bare `0.1.0` → `0.2.0`)
+— same leading/trailing junk either side of the digits (`version.SplitJunk`), order-independent across the rest of the
+tokens — but only when that new digit run is actually the release's own version; a differing token that doesn't land on
+the release's version is a packaging inconsistency, not a bump, and is rejected like any other mismatch. The moment the
+mapping breaks (an asset renamed, gone, now ambiguous, bumped to some other version, or two collapsing onto one) the
+whole set is discarded and the package falls back to add's fresh multi-select over the full candidate list (a skipped
+package drops out) → flat parallel download (every chosen asset across every ready package in one numParallel-wide pool,
+not nested per-package) + per-package parallel overlay-extract → **bins and fonts carry-vs-reprompt by full discovered
+set**: compare the freshly discovered bin (resp. font) keys against `PackageEntry.DiscoveredBins`/`DiscoveredFonts`
+(selected + declined from the manifest), tolerating a casing-only rename on either side (`sameKeySetFold`,
+`cli/helpers.go`) — a release re-casing a file (e.g. `...regular.ttf` → `...Regular.ttf`) shouldn't force a reprompt for
+bins or fonts alike. Identical aside from case → layout unchanged, so the prior selection and shim/font names carry over
+**silently** (nothing the user chose changed; shims are merely re-pointed at the new version — silence is correct _only_
+here); since bin/font paths are case-sensitive on disk, the stored `bin`/`font`/`bin_declined`/`font_declined` paths are
+still silently re-pointed at the newly discovered casing. Any other difference (a real rename, extension change, or
+membership change) → the package is reprompted from scratch via the shared `selectAndNameBins` / `selectAndNameFonts` —
+the same fresh flow `add` uses, **including the rename prompt**; no prior shim/font name is ever reused silently once we
+reprompt. → write manifest (selected `bin`/`font` **and** `bin_declined`/`font_declined`) for each package that fully
+succeeded, rolling back and leaving the entry untouched for each that did not → per-package `bin`/`font` child lines and
+a `✓ updated N` completion line. The gate table is built from the version check alone, so it precedes all prompting. No
+"here's what happened" summary table — the gate (preview) plus the per-package child lines and the `✓` count are enough
+to show the work completed.
 
 **Upgrade** — no-arg; upgrades **gitbin and nothing else**. A current one prints a single line (`gitbin is up to date`);
 an outdated one goes through the same **gate table** (name/version/update) + confirm as every other mutating command,
@@ -658,10 +698,11 @@ over ssh:
   one for (GitHub's `digest`; GitLab's release checksum list), and `withChecksums` in `cli/helpers.go` sets it as the
   asset's `Digest` before the download is checked. A mismatch fails the install, an asset with none stays installable,
   and `--skip-hash-check` (with `skip_hash_check`) skips the list's fetch too
-- A pointer release (`nightly-tag.txt`) is followed in `provider.ResolvePointer`, which `ReleaseFor` and every `Router`
-  lookup apply after any provider's own, so providers return a release as the host gives it. `TagName` stays the outer
-  tag, the version the user sees and the manifest stores, while `Release.DownloadTag()` is where the assets live, so
-  every download and asset-name hint match keys off the latter
+- A pointer release (a registry `pointer`, as llama.cpp's `nightly-tag.txt`) is followed in `provider.ResolvePointer`,
+  which `ReleaseFor` and `ReleaseAt` apply after any provider's own, so providers return a release as the host gives it.
+  Only the entry's pointer is followed, and only once. `TagName` stays the outer tag, the version the user sees and the
+  manifest stores, while `Release.DownloadTag()` is where the assets live, so every download and asset-name hint match
+  keys off the latter
 - Interactive prompts must run only in the orchestrator goroutine, never inside a `parallel.Task` worker — `ui` is a
   shared single sink with one stdin reader, so concurrent prompts would interleave menus and race on stdin. The pattern
   is: parallel workers do network fetch + scoring (`SelectAssetAuto`) and return candidates; the orchestrator then

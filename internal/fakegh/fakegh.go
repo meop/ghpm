@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +51,8 @@ type Server struct {
 	Releases map[string][]Release
 	// Latest is a repo's latest release tag where it is not its first stable one.
 	Latest map[string]string
+	// Tags are each repo's tags that have no release, beside those that do.
+	Tags map[string][]string
 	// Files are each repo's files at its root, by name.
 	Files map[string]map[string][]byte
 	// GraphQL answers a POST to /graphql with a status and a body.
@@ -82,7 +85,7 @@ type Server struct {
 // token in GH_TOKEN.
 func New(t *testing.T) *Server {
 	t.Helper()
-	s := &Server{Releases: map[string][]Release{}, Latest: map[string]string{}, Files: map[string]map[string][]byte{}, ids: map[int64]Asset{}, idOf: map[string]int64{}}
+	s := &Server{Releases: map[string][]Release{}, Latest: map[string]string{}, Tags: map[string][]string{}, Files: map[string]map[string][]byte{}, ids: map[int64]Asset{}, idOf: map[string]int64{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.Close)
 	base, host, apiBase := ghapi.BaseURL, ghapi.APIHost, ghapi.APIBase
@@ -110,7 +113,7 @@ func (s *Server) Host(name string) *Server {
 	if h, ok := s.hosts[name]; ok {
 		return h
 	}
-	h := &Server{Server: s.Server, host: name, Releases: map[string][]Release{}, Latest: map[string]string{}, Files: map[string]map[string][]byte{}, ids: map[int64]Asset{}, idOf: map[string]int64{}}
+	h := &Server{Server: s.Server, host: name, Releases: map[string][]Release{}, Latest: map[string]string{}, Tags: map[string][]string{}, Files: map[string]map[string][]byte{}, ids: map[int64]Asset{}, idOf: map[string]int64{}}
 	if s.hosts == nil {
 		s.hosts = map[string]*Server{}
 	}
@@ -210,6 +213,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.serveContents(w, r, parts[1]+"/"+parts[2], parts[4:])
 	case len(parts) >= 4 && parts[0] == "repos" && parts[3] == "releases":
 		s.serveReleases(w, r, parts[1]+"/"+parts[2], parts[4:])
+	case len(parts) >= 6 && parts[0] == "repos" && parts[3] == "git" && parts[4] == "matching-refs" && parts[5] == "tags":
+		s.serveMatchingTags(w, r, parts[1]+"/"+parts[2], strings.Join(parts[6:], "/"))
 	default:
 		notFound(w)
 	}
@@ -237,26 +242,45 @@ func (s *Server) serveContents(w http.ResponseWriter, r *http.Request, repo stri
 	_, _ = w.Write(data)
 }
 
+// serveMatchingTags answers git/matching-refs/tags/<prefix>: the refs of the
+// repo's tags, with and without releases, that start with prefix, by name
+func (s *Server) serveMatchingTags(w http.ResponseWriter, r *http.Request, repo, prefix string) {
+	prefix, _ = url.PathUnescape(prefix)
+	if len(s.Releases[repo]) == 0 && len(s.Tags[repo]) == 0 {
+		notFound(w)
+		return
+	}
+	var names []string
+	for _, rel := range s.Releases[repo] {
+		names = append(names, rel.Tag)
+	}
+	names = append(names, s.Tags[repo]...)
+	slices.Sort(names)
+	names = slices.Compact(names)
+	perPage, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if perPage <= 0 {
+		perPage = 30
+	}
+	if page <= 0 {
+		page = 1
+	}
+	var matched []map[string]any
+	for _, name := range names {
+		if strings.HasPrefix(name, prefix) {
+			matched = append(matched, map[string]any{"ref": "refs/tags/" + name, "object": map[string]string{"type": "commit"}})
+		}
+	}
+	out := []map[string]any{}
+	for i := (page - 1) * perPage; i < len(matched) && i < page*perPage; i++ {
+		out = append(out, matched[i])
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) serveReleases(w http.ResponseWriter, r *http.Request, repo string, rest []string) {
 	releases := s.Releases[repo]
 	switch {
-	case len(rest) == 0:
-		perPage, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
-		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-		if perPage <= 0 {
-			perPage = 30
-		}
-		if page <= 0 {
-			page = 1
-		}
-		var out []map[string]any
-		for i := (page - 1) * perPage; i < len(releases) && i < page*perPage; i++ {
-			out = append(out, s.render(repo, i, releases[i]))
-		}
-		if out == nil {
-			out = []map[string]any{}
-		}
-		s.writeTagged(w, r, out)
 	case len(rest) == 1 && rest[0] == "latest":
 		tag := s.Latest[repo]
 		for i, rel := range releases {
@@ -266,8 +290,8 @@ func (s *Server) serveReleases(w http.ResponseWriter, r *http.Request, repo stri
 			}
 		}
 		notFound(w)
-	case len(rest) == 2 && rest[0] == "tags":
-		tag, _ := url.PathUnescape(rest[1])
+	case len(rest) >= 2 && rest[0] == "tags":
+		tag, _ := url.PathUnescape(strings.Join(rest[1:], "/"))
 		for i, rel := range releases {
 			if rel.Tag == tag {
 				writeJSON(w, http.StatusOK, s.render(repo, i, rel))

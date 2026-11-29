@@ -116,7 +116,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		pkgName, _, _ := config.ParseVersionSuffix(key)
 		keyToSource[key] = manifest.Sources[pkgName]
 	}
-	items := buildBatchItems(targets, manifest.Sources)
+	items := buildBatchItems(targets, manifest.Sources, ci.registry)
 
 	var batchResults []provider.BatchResult
 	if renew {
@@ -220,7 +220,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	// package drops out here and simply never reaches the final table.
 	var ready []syncJob
 	for _, o := range outdated {
-		rel, err := client.GetReleaseByTag(ctx, o.source, o.latestTag)
+		rel, err := provider.ReleaseAt(ctx, client, o.source, o.latestTag, ci.registry.SpecFor(pkgBaseName(o.key), o.source))
 		if err != nil {
 			printFail(cfg, "%s: %v", o.key, err)
 			hadErrors = true
@@ -230,7 +230,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		// The hint match keys off the version embedded in asset filenames, which
 		// belongs to the tag the assets hang off — not the tag being installed,
 		// once a pointer hop has separated the two.
-		chosens, clean := resolvePriorAssets(rel.Assets, o.pkg.Assets, config.NormalizeVersion(rel.DownloadTag()))
+		chosens, clean := resolvePriorAssets(rel.Assets, o.pkg.Assets, assetVersion(rel))
 		if !clean {
 			pkgName, _, _ := config.ParseVersionSuffix(o.key)
 			ac, acErr := asset.SelectAssetAuto(rel.Assets, cfg, "", pkgName)
@@ -374,15 +374,17 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		// silently once we reprompt.
 		if len(tr.bins) > 0 {
 			pkgBase, _, pinned := config.ParseVersionSuffix(tr.r.key)
-			prev := tr.r.pkg.DiscoveredBins()
-			recase, foldOK := sameKeySetFold(binKeys(tr.bins), prev)
+			found := binKeys(tr.bins)
+			oldBin, oldDeclined := expandBinKeys(tr.r.pkg, found, assetVersion(tr.r.release))
+			prev := append(sortedValues(oldBin), oldDeclined...)
+			recase, foldOK := sameKeySetFold(found, prev)
 			if len(prev) > 0 && foldOK {
-				newBin = make(map[string]string, len(tr.r.pkg.Bin))
-				for shimName, oldKey := range tr.r.pkg.Bin {
+				newBin = make(map[string]string, len(oldBin))
+				for shimName, oldKey := range oldBin {
 					newBin[shimName] = recase[oldKey]
 				}
-				newBinDeclined = make([]string, len(tr.r.pkg.BinDeclined))
-				for i, oldKey := range tr.r.pkg.BinDeclined {
+				newBinDeclined = make([]string, len(oldDeclined))
+				for i, oldKey := range oldDeclined {
 					newBinDeclined[i] = recase[oldKey]
 				}
 				for _, binKey := range sortedValues(newBin) {
@@ -501,10 +503,10 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 			Pin:          tr.r.pkg.Pin,
 			Version:      newVer,
 			Tag:          tr.r.release.TagName,
-			Assets:       assetNames(tr.r.chosens),
-			Bin:          newBin,
+			Assets:       asset.TemplatizeAll(assetNames(tr.r.chosens), assetVersion(tr.r.release), pkgBaseName(tr.r.key)),
+			Bin:          templatizeBins(newBin, assetVersion(tr.r.release), pkgBaseName(tr.r.key)),
 			Font:         newFont,
-			BinDeclined:  newBinDeclined,
+			BinDeclined:  asset.TemplatizeAll(newBinDeclined, assetVersion(tr.r.release), pkgBaseName(tr.r.key)),
 			FontDeclined: newFontDeclined,
 		}
 
@@ -619,15 +621,17 @@ func syncPkgFonts(cfg *config.Settings, jrn *journal, pkgDir, oldPkgDir string, 
 }
 
 // resolvePriorAssets maps a package's previously selected assets onto the new
-// release purely by hint (the stored asset name), allowing at most a version
-// bump in the differing token — and only when that bump lands on newVersion,
-// the release actually being resolved (see asset.ResolveByHint). It returns
-// (chosens, true) only when every stored asset still resolves to a single,
-// distinct asset, preserving the prior selection's count and identity.
-// Anything else — an asset renamed, gone, now ambiguous, bumped to some other
-// version, or two stored assets collapsing onto one — yields (nil, false) so
-// the caller re-prompts the whole package from scratch rather than silently
-// carrying over a half-matched (or scoring-guessed) set.
+// release. A stored name is a template (see asset.Templatize), which names the
+// asset by the new version and this host; one with no placeholders, as an older
+// manifest has, is found by hint (see asset.ResolveByHint), allowing at most a
+// version bump in the differing token — and only when that bump lands on
+// newVersion, the release actually being resolved. It returns (chosens, true)
+// only when every stored asset still resolves to a single, distinct asset,
+// preserving the prior selection's count and identity. Anything else — an asset
+// renamed, gone, now ambiguous, bumped to some other version, or two stored
+// assets collapsing onto one — yields (nil, false) so the caller re-prompts the
+// whole package from scratch rather than silently carrying over a half-matched
+// (or scoring-guessed) set.
 func resolvePriorAssets(assets []provider.Asset, oldNames []string, newVersion string) ([]provider.Asset, bool) {
 	if len(oldNames) == 0 {
 		return nil, false
@@ -635,7 +639,7 @@ func resolvePriorAssets(assets []provider.Asset, oldNames []string, newVersion s
 	chosens := make([]provider.Asset, 0, len(oldNames))
 	seen := make(map[string]bool, len(oldNames))
 	for _, name := range oldNames {
-		match, ok := asset.ResolveByHint(assets, name, newVersion)
+		match, ok := resolvePriorAsset(assets, name, newVersion)
 		if !ok || seen[match.Name] {
 			return nil, false
 		}

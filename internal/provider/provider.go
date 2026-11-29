@@ -19,7 +19,6 @@ import (
 
 	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/httpc"
-	"github.com/meop/golie/vers"
 )
 
 // Provider names, as the manifest's and the registry's host tables spell them.
@@ -49,13 +48,15 @@ func Absent(err error) bool {
 
 // Provider is one kind of release host. Every method takes the full source.
 //
-// A release a provider gives has no pointer hop made: ReleaseFor and the Router
+// A release a provider gives has no pointer hop made: ReleaseFor and ReleaseAt
 // do that, for any provider, after the lookup.
+//
+// The latest and the newest in a line are looked up by the spec's tag template
+// (see Latest and Matching, which the providers share); a tag is fetched as given.
 type Provider interface {
-	GetLatestRelease(ctx context.Context, source string) (Release, error)
+	GetLatestRelease(ctx context.Context, source string, spec Spec) (Release, error)
 	GetReleaseByTag(ctx context.Context, source, tag string) (Release, error)
-	FindLatestMatching(ctx context.Context, source string, c config.Constraint) (Release, error)
-	ListReleases(ctx context.Context, source string) ([]Release, error)
+	FindLatestMatching(ctx context.Context, source string, c config.Constraint, spec Spec) (Release, error)
 	DownloadAsset(ctx context.Context, source, tag, pattern, dest string) error
 	BatchLatestVersions(ctx context.Context, items []BatchItem, cacheTTL string) []BatchResult
 	// Checksums is the SHA256 (lowercase hex) the host publishes for each of
@@ -99,6 +100,7 @@ type BatchItem struct {
 	Key    string
 	Source string
 	Pin    config.Constraint
+	Spec   Spec
 }
 
 // BatchResult is the answer for the BatchItem with the same Key.
@@ -155,81 +157,41 @@ func MatchAssets(assets []Asset, pattern string) []Asset {
 	return out
 }
 
-// ReleaseFor is the release a version asks of source: the latest for none, that
-// tag for an exact version, and the newest release in its line for a major or
-// minor pin. A release that points at another's assets has them.
-func ReleaseFor(ctx context.Context, p Provider, source, ver string) (Release, error) {
-	rel, err := releaseFor(ctx, p, source, ver)
+// Spec is what the registry says of a package's tags and pointer, as config has it
+type Spec = config.Spec
+
+// ReleaseFor is the release a version asks of source: the latest for none, the
+// tag the spec's template makes of an exact version, and the newest release in
+// its line for a major or minor pin. A release that points at another's assets
+// has them.
+func ReleaseFor(ctx context.Context, p Provider, source, ver string, spec Spec) (Release, error) {
+	rel, err := releaseFor(ctx, p, source, ver, spec)
 	if err != nil {
 		return Release{}, err
 	}
-	return ResolvePointer(ctx, p, source, rel)
+	return ResolvePointer(ctx, p, source, rel, spec)
 }
 
-func releaseFor(ctx context.Context, p Provider, source, ver string) (Release, error) {
+// ReleaseAt is the release of a tag as given, as sync has it from the
+// update check, with the pointer followed.
+func ReleaseAt(ctx context.Context, p Provider, source, tag string, spec Spec) (Release, error) {
+	rel, err := p.GetReleaseByTag(ctx, source, tag)
+	if err != nil {
+		return Release{}, err
+	}
+	return ResolvePointer(ctx, p, source, rel, spec)
+}
+
+func releaseFor(ctx context.Context, p Provider, source, ver string, spec Spec) (Release, error) {
 	if ver == "" {
-		return p.GetLatestRelease(ctx, source)
+		return p.GetLatestRelease(ctx, source, spec)
 	}
 	c, err := config.ParseConstraint(ver)
 	if err != nil {
 		return Release{}, err
 	}
 	if c.Level == config.PinExact {
-		return p.GetReleaseByTag(ctx, source, ver)
+		return p.GetReleaseByTag(ctx, source, spec.Tag.Format(c.Raw))
 	}
-	return p.FindLatestMatching(ctx, source, c)
-}
-
-// TagPrefix is what a tag carries before its version: "v", "bun-v", "zcode-cli-v", or nothing.
-func TagPrefix(tag string) string { return strings.TrimSuffix(tag, config.NormalizeVersion(tag)) }
-
-// TagForVersion is the tag in releases that is ver under any prefix a repo tags
-// by ("v1.2", "rust-v1.2", "bun-v1.2", "b1234"); where two tags carry the
-// version, as two products of one repo can, the one with the prefix of the
-// latest stable release.
-func TagForVersion(releases []Release, ver string) (string, bool) {
-	want := vers.Normalize(ver)
-	latest := ""
-	for _, r := range releases {
-		if !r.IsPrerelease {
-			latest = TagPrefix(r.TagName)
-			break
-		}
-	}
-	var found []string
-	for _, r := range releases {
-		if vers.Normalize(r.TagName) == want {
-			found = append(found, r.TagName)
-		}
-	}
-	for _, t := range found {
-		if TagPrefix(t) == latest {
-			return t, true
-		}
-	}
-	if len(found) > 0 {
-		return found[0], true
-	}
-	return "", false
-}
-
-// BestMatching is the tag of the newest stable release c matches: a release the
-// host flags a prerelease or whose tag names one is skipped.
-func BestMatching(releases []Release, c config.Constraint) (string, error) {
-	bestTag := ""
-	for _, rel := range releases {
-		if rel.IsPrerelease || config.IsPrerelease(rel.TagName) {
-			continue
-		}
-		if !config.Matches(c, rel.TagName) {
-			continue
-		}
-		if bestTag == "" || config.CompareVersions(rel.TagName, bestTag) > 0 {
-			bestTag = rel.TagName
-		}
-	}
-	if bestTag == "" {
-		return "", fmt.Errorf("%w matching %q", ErrNoMatch, c.Raw)
-	}
-	return bestTag, nil
+	return p.FindLatestMatching(ctx, source, c, spec)
 }

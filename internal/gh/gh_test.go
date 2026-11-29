@@ -86,7 +86,7 @@ func TestAnonymous_ReadsPublicReleases(t *testing.T) {
 	s.Open = true
 	t.Setenv("GH_TOKEN", "")
 
-	rel, err := GetLatestRelease(context.Background(), src)
+	rel, err := GetLatestRelease(context.Background(), src, provider.Spec{})
 	if err != nil || rel.TagName != "v1.0.0" {
 		t.Fatalf("%+v, %v", rel, err)
 	}
@@ -98,14 +98,14 @@ func TestAnonymous_ReadsPublicReleases(t *testing.T) {
 // the token goes out as a Bearer, and a token GitHub turns away is not retried or asked for again
 func TestToken_BearerAndRefusedOnce(t *testing.T) {
 	s := fakeReleases(t, "v1.0.0")
-	if _, err := GetLatestRelease(context.Background(), src); err != nil {
+	if _, err := GetLatestRelease(context.Background(), src, provider.Spec{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.Auth) != 1 || s.Auth[0] != "Bearer "+fakegh.Token {
 		t.Errorf("sent %v", s.Auth)
 	}
 	t.Setenv("GH_TOKEN", "stale")
-	_, err := GetLatestRelease(context.Background(), src)
+	_, err := GetLatestRelease(context.Background(), src, provider.Spec{})
 	if !errors.Is(err, ghapi.ErrAuthFailed) || !strings.Contains(err.Error(), "gitbin auth login github.com") || !strings.Contains(err.Error(), "GH_TOKEN") {
 		t.Fatalf("expected the auth error, saying how to log in: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestEnterprise_OwnToken(t *testing.T) {
 	t.Setenv("GH_HOST", "ghe.example.com")
 	t.Setenv("GH_ENTERPRISE_TOKEN", "ghe-token")
 
-	rel, err := GetLatestRelease(context.Background(), "ghe.example.com/o/r")
+	rel, err := GetLatestRelease(context.Background(), "ghe.example.com/o/r", provider.Spec{})
 	if err != nil || rel.TagName != "v2.0.0" {
 		t.Fatalf("%+v, %v", rel, err)
 	}
@@ -137,13 +137,13 @@ func TestEnterprise_OwnToken(t *testing.T) {
 	// GITHUB_ENTERPRISE_TOKEN comes second, and github.com's variables are not Enterprise's
 	t.Setenv("GH_ENTERPRISE_TOKEN", "")
 	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "ghe-token")
-	if _, err := GetLatestRelease(context.Background(), "ghe.example.com/o/r"); err != nil {
+	if _, err := GetLatestRelease(context.Background(), "ghe.example.com/o/r", provider.Spec{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "")
 	t.Setenv("GITHUB_TOKEN", "ghe-token")
 	ghe.Auth = nil
-	if _, err := GetLatestRelease(context.Background(), "ghe.example.com/o/r"); err != nil {
+	if _, err := GetLatestRelease(context.Background(), "ghe.example.com/o/r", provider.Spec{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(ghe.Auth) != 0 {
@@ -190,7 +190,7 @@ func TestRateLimit_NamesTheResetAndStops(t *testing.T) {
 	s.Fail = func(*http.Request) (int, string) { return 403, `{"message":"API rate limit exceeded for 1.2.3.4."}` }
 	s.FailHeaders = http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {strconv.FormatInt(reset.Unix(), 10)}}
 
-	_, err := GetLatestRelease(context.Background(), src)
+	_, err := GetLatestRelease(context.Background(), src, provider.Spec{})
 	if !errors.Is(err, ErrRateLimited) || !provider.IsRateLimited(err) {
 		t.Fatalf("%v", err)
 	}
@@ -200,7 +200,7 @@ func TestRateLimit_NamesTheResetAndStops(t *testing.T) {
 		}
 	}
 	s.Fail = nil
-	if _, err := GetLatestRelease(context.Background(), src); !errors.Is(err, ErrRateLimited) {
+	if _, err := GetLatestRelease(context.Background(), src, provider.Spec{}); !errors.Is(err, ErrRateLimited) {
 		t.Errorf("the host is asked nothing until it resets: %v", err)
 	}
 	if n := len(s.Calls()); n != 1 {
@@ -213,7 +213,7 @@ func TestConditionalRequests(t *testing.T) {
 	s := fakeAPI(t)
 	s.AddRelease("owner/repo", fakegh.Release{Tag: "v1.2.3", Assets: []fakegh.Asset{{Name: "a.tar.gz", Body: []byte("1")}}})
 	for range 2 {
-		rel, err := GetLatestRelease(context.Background(), src)
+		rel, err := GetLatestRelease(context.Background(), src, provider.Spec{})
 		if err != nil || rel.TagName != "v1.2.3" || len(rel.Assets) != 1 {
 			t.Fatalf("%+v, %v", rel, err)
 		}
@@ -243,7 +243,7 @@ func TestGetLatestRelease(t *testing.T) {
 	s := fakeAPI(t)
 	s.AddRelease("owner/repo", fakegh.Release{Tag: "v1.2.3", Assets: []fakegh.Asset{{Name: "tool-linux-amd64.tar.gz", Body: []byte("1234"), Digest: "sha256:ab"}}})
 
-	rel, err := GetLatestRelease(context.Background(), src)
+	rel, err := GetLatestRelease(context.Background(), src, provider.Spec{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,50 +253,6 @@ func TestGetLatestRelease(t *testing.T) {
 	a := rel.Assets[0]
 	if a.Name != "tool-linux-amd64.tar.gz" || a.Size != 4 || a.Digest != "sha256:ab" || a.ID == 0 {
 		t.Errorf("unexpected asset: %+v", a)
-	}
-}
-
-func TestGetLatestRelease_PrefersNormalVSemverStream(t *testing.T) {
-	s := fakeAPI(t)
-	for _, r := range []fakegh.Release{
-		{Tag: "v2.42.1"},
-		{Tag: "v2.44.0-rc.1", Prerelease: true},
-		{Tag: "v2.43.0", Assets: []fakegh.Asset{{Name: "dua-v2.43.0-x86_64-pc-windows-msvc.zip", Body: []byte("x")}}},
-		{Tag: "dua-core-v3.3.0"},
-	} {
-		s.AddRelease("any/repo", r)
-	}
-	s.Latest["any/repo"] = "dua-core-v3.3.0"
-
-	rel, err := GetLatestRelease(context.Background(), "github.com/any/repo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rel.TagName != "v2.43.0" {
-		t.Errorf("expected normal v<semver> tag v2.43.0, got %s", rel.TagName)
-	}
-	if len(rel.Assets) != 1 {
-		t.Errorf("expected selected release assets, got %v", rel.Assets)
-	}
-}
-
-// a version finds its release under whatever prefix the repo tags by
-func TestGetReleaseByTag_AVersionFindsItsTagUnderAnyPrefix(t *testing.T) {
-	for _, tc := range []struct{ ver, tag string }{
-		{"1.2.3.4", "bun-v1.2.3.4"},
-		{"1234", "b1234"},
-		{"0.167.0", "rust-v0.167.0"},
-		{"0.74.5", "v0.74.5"},
-		{"1.8.1", "jq-1.8.1"},
-	} {
-		fakeReleases(t, "other-9.9.9", tc.tag)
-		rel, err := GetReleaseByTag(context.Background(), src, tc.ver)
-		if err != nil {
-			t.Fatalf("%s: %v", tc.ver, err)
-		}
-		if rel.TagName != tc.tag {
-			t.Errorf("%s: got %s, want %s", tc.ver, rel.TagName, tc.tag)
-		}
 	}
 }
 
@@ -314,15 +270,6 @@ func TestGetReleaseByTag_ATagIsUsedAsGiven(t *testing.T) {
 	}
 }
 
-// TestGetReleaseByTag_AllAttemptsFail confirms an error surfaces (not a
-// silent empty release) when no candidate tag resolves.
-func TestGetReleaseByTag_AllAttemptsFail(t *testing.T) {
-	fakeReleases(t, "v1.0.0")
-	if _, err := GetReleaseByTag(context.Background(), src, "1.2.3"); err == nil {
-		t.Fatal("expected error")
-	}
-}
-
 // TestFindLatestMatching covers the version-selection logic: given several
 // releases, pick the highest one matching the constraint, then fetch that
 // release's full details.
@@ -332,7 +279,7 @@ func TestFindLatestMatching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rel, err := FindLatestMatching(context.Background(), src, c)
+	rel, err := FindLatestMatching(context.Background(), src, c, provider.Spec{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +294,7 @@ func TestFindLatestMatching_SkipsAPrereleaseNameGitHubDoesNotFlag(t *testing.T) 
 		s.AddRelease("owner/repo", fakegh.Release{Tag: tag})
 	}
 	c, _ := config.ParseConstraint("1")
-	rel, err := FindLatestMatching(context.Background(), src, c)
+	rel, err := FindLatestMatching(context.Background(), src, c, provider.Spec{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +309,7 @@ func TestFindLatestMatching_NoMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := FindLatestMatching(context.Background(), src, c); err == nil {
+	if _, err := FindLatestMatching(context.Background(), src, c, provider.Spec{}); err == nil {
 		t.Fatal("expected no-match error")
 	}
 }
@@ -373,25 +320,8 @@ func TestFindLatestMatching_NoMatch(t *testing.T) {
 func TestGetLatestRelease_RejectsUnsafeAssetName(t *testing.T) {
 	s := fakeAPI(t)
 	s.AddRelease("owner/repo", fakegh.Release{Tag: "v1.2.3", Assets: []fakegh.Asset{{Name: "../evil"}}})
-	if _, err := GetLatestRelease(context.Background(), src); err == nil {
+	if _, err := GetLatestRelease(context.Background(), src, provider.Spec{}); err == nil {
 		t.Fatal("expected error for unsafe asset name")
-	}
-}
-
-// releases come back newest first, past one page, and no more than asked for
-func TestListReleases_Pages(t *testing.T) {
-	var tags []string
-	for i := 250; i > 0; i-- {
-		tags = append(tags, fmt.Sprintf("v1.0.%d", i))
-	}
-	fakeReleases(t, tags...)
-
-	releases, err := ListReleases(context.Background(), src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(releases) != 200 || releases[0].TagName != "v1.0.250" || releases[199].TagName != "v1.0.51" {
-		t.Errorf("got %d releases, %s first and %s last", len(releases), releases[0].TagName, releases[len(releases)-1].TagName)
 	}
 }
 
@@ -421,7 +351,7 @@ func TestDownloadAsset(t *testing.T) {
 func TestRateLimitDetection(t *testing.T) {
 	s := fakeReleases(t, "v1.0.0")
 	s.Fail = func(*http.Request) (int, string) { return 403, `{"message":"API rate limit exceeded for user"}` }
-	_, err := GetLatestRelease(context.Background(), src)
+	_, err := GetLatestRelease(context.Background(), src, provider.Spec{})
 	if !provider.IsRateLimited(err) {
 		t.Errorf("expected rate limited error, got: %v", err)
 	}
@@ -430,47 +360,9 @@ func TestRateLimitDetection(t *testing.T) {
 func TestNormalErrorIsNotARateLimit(t *testing.T) {
 	s := fakeReleases(t, "v1.0.0")
 	s.Fail = func(*http.Request) (int, string) { return 502, "bad gateway" }
-	_, err := GetLatestRelease(context.Background(), src)
+	_, err := GetLatestRelease(context.Background(), src, provider.Spec{})
 	if err == nil || provider.IsRateLimited(err) {
 		t.Errorf("expected a plain error, got: %v", err)
-	}
-}
-
-func TestReleaseStreamRank(t *testing.T) {
-	cases := []struct {
-		tag        string
-		prerelease bool
-		wantRank   int
-	}{
-		{"v2.43.0", false, 0},
-		{"dua-core-v3.3.0", false, 1},
-		{"bun-v1.3.13", false, 1},
-		{"b1234", false, 2},
-		{"v2.44.0-rc.1", true, 4},
-		{"2.43.0", false, 3},
-	}
-	for _, c := range cases {
-		if got := releaseStreamRank(Release{TagName: c.tag, IsPrerelease: c.prerelease}); got != c.wantRank {
-			t.Errorf("releaseStreamRank(%q, prerelease=%v) = %d, want %d", c.tag, c.prerelease, got, c.wantRank)
-		}
-	}
-}
-
-// fakeReleases answers gh release list with tags (stable unless its name says "-alpha"), and gh release view for any
-// of them
-// two products of one repo tag the same version: the one with the latest stable release's prefix
-func TestTagForVersion_PrefersTheLatestStablePrefix(t *testing.T) {
-	releases := []Release{
-		{TagName: "sdk-v2.0.0-alpha.1", IsPrerelease: true},
-		{TagName: "cli-v1.3.0"},
-		{TagName: "sdk-v1.2.0"},
-		{TagName: "cli-v1.2.0"},
-	}
-	if got, ok := provider.TagForVersion(releases, "1.2.0"); !ok || got != "cli-v1.2.0" {
-		t.Errorf("got %q, %v; want cli-v1.2.0", got, ok)
-	}
-	if _, ok := provider.TagForVersion(releases, "9.9.9"); ok {
-		t.Error("a version with no release was found")
 	}
 }
 
@@ -535,15 +427,12 @@ func TestEnterpriseHost_IsAskedAnonymously(t *testing.T) {
 	const source = "ghe.example.com/org/tool"
 	ctx := context.Background()
 
-	rel, err := GetLatestRelease(ctx, source)
+	rel, err := GetLatestRelease(ctx, source, provider.Spec{})
 	if err != nil || rel.TagName != "v2.0.0" || len(rel.Assets) != 1 {
 		t.Fatalf("latest: %+v, %v", rel, err)
 	}
 	if rel, err := GetReleaseByTag(ctx, source, "v1.0.0"); err != nil || rel.TagName != "v1.0.0" {
 		t.Errorf("by tag: %+v, %v", rel, err)
-	}
-	if rels, err := ListReleases(ctx, source); err != nil || len(rels) != 2 {
-		t.Errorf("list: %v, %v", rels, err)
 	}
 	dest := t.TempDir()
 	if err := DownloadAsset(ctx, source, "v2.0.0", "tool-*", dest); err != nil {
@@ -563,7 +452,7 @@ func TestEnterpriseHost_IsAskedAnonymously(t *testing.T) {
 func TestEnterpriseHost_AbsentIsNotFound(t *testing.T) {
 	s := fakeAPI(t)
 	s.Host("ghe.example.com")
-	_, err := GetLatestRelease(context.Background(), "ghe.example.com/org/nothing")
+	_, err := GetLatestRelease(context.Background(), "ghe.example.com/org/nothing", provider.Spec{})
 	if !errors.Is(err, provider.ErrNotFound) || !provider.Absent(err) {
 		t.Errorf("a project that is not there is absent: %v", err)
 	}
@@ -572,7 +461,7 @@ func TestEnterpriseHost_AbsentIsNotFound(t *testing.T) {
 func TestFindLatestMatching_NoMatchIsAbsent(t *testing.T) {
 	fakeReleases(t, "v1.0.0")
 	c, _ := config.ParseConstraint("9")
-	_, err := FindLatestMatching(context.Background(), src, c)
+	_, err := FindLatestMatching(context.Background(), src, c, provider.Spec{})
 	if !errors.Is(err, provider.ErrNoMatch) {
 		t.Errorf("a pin no release matches is ErrNoMatch: %v", err)
 	}
@@ -581,11 +470,12 @@ func TestFindLatestMatching_NoMatchIsAbsent(t *testing.T) {
 // llama.cpp's nightly-tag.txt convention through GitHub: a "v0.2.0" release carrying only that asset gets its Assets
 // replaced with the b1234 release's real binaries, while TagName stays v0.2.0
 func TestPointerHop_OnGitHub(t *testing.T) {
+	llama := provider.Spec{Pointer: "nightly-tag.txt"}
 	s := fakeAPI(t)
 	s.AddRelease("ggml-org/llama.cpp", fakegh.Release{Tag: "b1234", Prerelease: true, Assets: []fakegh.Asset{{Name: "llama-b1234-bin-linux-x64.tar.gz", Body: []byte("bin")}}})
 	s.AddRelease("ggml-org/llama.cpp", fakegh.Release{Tag: "v0.2.0", Assets: []fakegh.Asset{{Name: "nightly-tag.txt", Body: []byte("b1234\n")}}})
 
-	rel, err := provider.ReleaseFor(context.Background(), New(), "github.com/ggml-org/llama.cpp", "")
+	rel, err := provider.ReleaseFor(context.Background(), New(), "github.com/ggml-org/llama.cpp", "", llama)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +489,7 @@ func TestPointerHop_OnGitHub(t *testing.T) {
 		}
 		return 0, ""
 	}
-	if _, err := provider.ReleaseFor(context.Background(), New(), "github.com/ggml-org/llama.cpp", ""); err == nil {
+	if _, err := provider.ReleaseFor(context.Background(), New(), "github.com/ggml-org/llama.cpp", "", llama); err == nil {
 		t.Fatal("expected an error when the pointer asset can't be fetched")
 	}
 }
@@ -614,7 +504,7 @@ func TestEnterprise_VariablesAreForGHHostOnly(t *testing.T) {
 	t.Setenv("GH_ENTERPRISE_TOKEN", "ghe-token")
 	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "ghe-token")
 
-	if _, err := GetLatestRelease(context.Background(), "probed.example.com/o/r"); err != nil {
+	if _, err := GetLatestRelease(context.Background(), "probed.example.com/o/r", provider.Spec{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(other.Auth) != 0 {
@@ -636,5 +526,216 @@ func TestDownloadAsset_ExactNameBeforeGlob(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dest, "tool1.tar.gz")); err == nil {
 		t.Error("the glob reading matched a second asset")
+	}
+}
+
+// releaseRequests counts the release lists and the single-release lookups a fake was asked for
+func releaseRequests(s *fakegh.Server) (lists, latest int) {
+	for _, c := range s.Calls() {
+		switch {
+		case strings.Contains(c, "/releases/latest"):
+			latest++
+		case strings.HasSuffix(c, "/releases") || strings.Contains(c, "/releases?"):
+			lists++
+		}
+	}
+	return lists, latest
+}
+
+func TestGetLatestRelease_FloatingIsOneLatestRequest(t *testing.T) {
+	s := fakeReleases(t, "v3.0.0-rc.1", "v2.1.0", "v2.0.0")
+	rel, err := GetLatestRelease(context.Background(), src, provider.Spec{})
+	if err != nil || rel.TagName != "v2.1.0" {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+	if lists, latest := releaseRequests(s); lists != 0 || latest != 1 {
+		t.Errorf("lists %d, latest %d, calls %v", lists, latest, s.Calls())
+	}
+}
+
+// count is the requests a fake was asked that have this in them
+func count(s *fakegh.Server, part string) int {
+	n := 0
+	for _, c := range s.Calls() {
+		if strings.Contains(c, part) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestGetLatestRelease_OneLatestRequestWhenItsTagIsTheTemplates(t *testing.T) {
+	s := fakeReleases(t, "v3.0.0-rc.1", "v2.1.0", "v2.0.0")
+	rel, err := GetLatestRelease(context.Background(), src, provider.Spec{})
+	if err != nil || rel.TagName != "v2.1.0" {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+	if got := s.Calls(); len(got) != 1 || !strings.HasSuffix(got[0], "/releases/latest") {
+		t.Errorf("calls %v", got)
+	}
+}
+
+func TestGetLatestRelease_AnotherProductsTagsAreQueriedByPrefix(t *testing.T) {
+	s := fakeAPI(t)
+	for _, r := range []fakegh.Release{
+		{Tag: "v2.42.1"},
+		{Tag: "v2.44.0-rc.1", Prerelease: true},
+		{Tag: "v2.43.0", Assets: []fakegh.Asset{{Name: "dua-v2.43.0-x86_64-pc-windows-msvc.zip", Body: []byte("x")}}},
+		{Tag: "dua-core-v3.3.0"},
+	} {
+		s.AddRelease("any/repo", r)
+	}
+	s.Latest["any/repo"] = "dua-core-v3.3.0"
+
+	rel, err := GetLatestRelease(context.Background(), "github.com/any/repo", provider.Spec{})
+	if err != nil || rel.TagName != "v2.43.0" || len(rel.Assets) != 1 {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+	want := []string{"GET /repos/any/repo/releases/latest", "GET /repos/any/repo/git/matching-refs/tags/v", "GET /repos/any/repo/releases/tags/v2.43.0"}
+	if fmt.Sprint(s.Calls()) != fmt.Sprint(want) {
+		t.Errorf("calls %v, want %v", s.Calls(), want)
+	}
+	if count(s, "/releases?") != 0 {
+		t.Errorf("a release list was read: %v", s.Calls())
+	}
+}
+
+func TestGetLatestRelease_TagsWithNoReleaseAreSkipped(t *testing.T) {
+	s := fakeAPI(t)
+	s.AddRelease("owner/repo", fakegh.Release{Tag: "nightly"})
+	s.AddRelease("owner/repo", fakegh.Release{Tag: "v1.0.0"})
+	s.Latest["owner/repo"] = "nightly"
+	s.Tags["owner/repo"] = []string{"v2.0.0", "v1.5.0"}
+	rel, err := GetLatestRelease(context.Background(), src, provider.Spec{})
+	if err != nil || rel.TagName != "v1.0.0" {
+		t.Fatalf("v2.0.0 and v1.5.0 are tags with no release: %+v, %v", rel, err)
+	}
+}
+
+func TestGetLatestRelease_TagTemplates(t *testing.T) {
+	for _, c := range []struct{ tmpl, tag string }{
+		{"{version}", "16.0.0"},
+		{"rust-v{version}", "rust-v0.167.0"},
+		{"bun-v{version}", "bun-v1.3.13"},
+		{"jq-{version}", "jq-1.8.1"},
+		{"zcode-cli-v{version}", "zcode-cli-v3.18.0"},
+		{"@biomejs/biome@{version}", "@biomejs/biome@2.0.4"},
+	} {
+		s := fakeAPI(t)
+		s.AddRelease("owner/repo", fakegh.Release{Tag: c.tag})
+		s.AddRelease("owner/repo", fakegh.Release{Tag: "v9.9.9"})
+		s.Latest["owner/repo"] = "v9.9.9"
+		rel, err := GetLatestRelease(context.Background(), src, provider.Spec{Tag: config.TagTemplate(c.tmpl)})
+		if err != nil || rel.TagName != c.tag {
+			t.Errorf("%s: %+v, %v", c.tmpl, rel, err)
+		}
+	}
+}
+
+func TestGetLatestRelease_NoTagThatMatchesIsSaidClearly(t *testing.T) {
+	s := fakeReleases(t, "16.0.0", "15.0.0")
+	_, err := GetLatestRelease(context.Background(), src, provider.Spec{})
+	want := `github.com/owner/repo: no release tag matches "v{version}" (latest is "16.0.0"); add a registry entry with tag = "{version}"`
+	if err == nil || err.Error() != want {
+		t.Errorf("%v, want %s", err, want)
+	}
+	if count(s, "/releases?") != 0 {
+		t.Errorf("calls %v", s.Calls())
+	}
+}
+
+func TestGetLatestRelease_OnlyPrereleasesIsAbsentFromTheLatest(t *testing.T) {
+	s := fakeReleases(t, "v2.0.0-rc.1", "v1.0.0-alpha.1")
+	_, err := GetLatestRelease(context.Background(), src, provider.Spec{})
+	if !provider.Absent(err) || len(s.Calls()) != 1 {
+		t.Fatalf("%v, %v", err, s.Calls())
+	}
+}
+
+func TestGetReleaseByTag_ATagIsFetchedAsGivenWithNoList(t *testing.T) {
+	s := fakeReleases(t, "rust-v0.167.0")
+	rel, err := GetReleaseByTag(context.Background(), src, "rust-v0.167.0")
+	if err != nil || rel.TagName != "rust-v0.167.0" {
+		t.Fatalf("got %v, %v", rel.TagName, err)
+	}
+	if got := s.Calls(); len(got) != 1 || got[0] != "GET /repos/owner/repo/releases/tags/rust-v0.167.0" {
+		t.Errorf("calls %v", got)
+	}
+	if _, err := GetReleaseByTag(context.Background(), src, "0.167.0"); !errors.Is(err, provider.ErrNotFound) {
+		t.Errorf("a version is not a tag: %v", err)
+	}
+}
+
+func TestFindLatestMatching_QueriesTheLinesPrefix(t *testing.T) {
+	s := fakeReleases(t, "v2.1.0", "v2.0.0", "v1.4.0", "v1.10.0", "v1.4.1-rc.1")
+	c, _ := config.ParseConstraint("1")
+	rel, err := FindLatestMatching(context.Background(), src, c, provider.Spec{})
+	if err != nil || rel.TagName != "v1.10.0" {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+	want := []string{"GET /repos/owner/repo/git/matching-refs/tags/v1.", "GET /repos/owner/repo/releases/tags/v1.10.0"}
+	if fmt.Sprint(s.Calls()) != fmt.Sprint(want) {
+		t.Errorf("calls %v, want %v", s.Calls(), want)
+	}
+	c, _ = config.ParseConstraint("1.4")
+	if rel, err := FindLatestMatching(context.Background(), src, c, provider.Spec{}); err != nil || rel.TagName != "v1.4.0" {
+		t.Errorf("a minor pin: %+v, %v", rel, err)
+	}
+}
+
+func TestFindLatestMatching_PrefixedTemplateAndSlashedTag(t *testing.T) {
+	s := fakeAPI(t)
+	for _, tag := range []string{"@biomejs/biome@2.0.4", "@biomejs/biome@2.1.0", "@biomejs/biome@3.0.0", "@biomejs/cli@2.9.0", "v2.5.0"} {
+		s.AddRelease("owner/repo", fakegh.Release{Tag: tag})
+	}
+	c, _ := config.ParseConstraint("2")
+	rel, err := FindLatestMatching(context.Background(), src, c, provider.Spec{Tag: "@biomejs/biome@{version}"})
+	if err != nil || rel.TagName != "@biomejs/biome@2.1.0" {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+	if count(s, "/git/matching-refs/tags/@biomejs/biome@2.") != 1 {
+		t.Errorf("calls %v", s.Calls())
+	}
+}
+
+func TestMatchingTags_Pages(t *testing.T) {
+	var tags []string
+	for i := 1; i <= 250; i++ {
+		tags = append(tags, fmt.Sprintf("v1.0.%d", i))
+	}
+	s := fakeAPI(t)
+	s.Releases["owner/repo"] = nil
+	s.Tags["owner/repo"] = tags
+	got, err := matchingTags(context.Background(), repoRef{host: "github.com", owner: "owner", repo: "repo"}, "v1.")
+	if err != nil || len(got) != 250 {
+		t.Fatalf("%d tags, %v", len(got), err)
+	}
+	if n := count(s, "/git/matching-refs/tags/v1."); n != 3 {
+		t.Errorf("%d requests: %v", n, s.Calls())
+	}
+}
+
+func TestRestLatest_TemplateAndPin(t *testing.T) {
+	s := fakeAPI(t)
+	for _, tag := range []string{"bun-v1.2.0", "bun-v1.3.13", "bun-v2.0.0"} {
+		s.AddRelease("owner/repo", fakegh.Release{Tag: tag})
+	}
+	s.AddRelease("owner/repo", fakegh.Release{Tag: "canary", Prerelease: true})
+	s.Latest["owner/repo"] = "bun-v1.3.13"
+	spec := provider.Spec{Tag: "bun-v{version}"}
+	pin, _ := config.ParseConstraint("1")
+	ctx := context.Background()
+	if res := restLatest(ctx, BatchItem{Key: "a", Source: src, Spec: spec}); res.Err != nil || res.LatestTag != "bun-v1.3.13" {
+		t.Errorf("floating: %+v", res)
+	}
+	if res := restLatest(ctx, BatchItem{Key: "a", Source: src, Pin: pin, Spec: spec}); res.Err != nil || res.LatestTag != "bun-v1.3.13" {
+		t.Errorf("pinned: %+v", res)
+	}
+	res := restLatest(ctx, BatchItem{Key: "a", Source: src, Pin: pin})
+	if !errors.Is(res.Err, provider.ErrNoMatch) {
+		t.Errorf("pinned under the default template: %+v", res)
+	}
+	if count(s, "/releases/tags/") != 0 || count(s, "/releases?") != 0 {
+		t.Errorf("an update check asks for no release but the latest: %v", s.Calls())
 	}
 }

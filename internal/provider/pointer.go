@@ -9,31 +9,17 @@ import (
 	"strings"
 )
 
-// pointerAssetNames are asset filenames known to hold a tag rather than a
-// binary: a release carrying one of these has its real assets under the tag
-// named in the file's content, not attached to this release itself.
-// llama.cpp's stable releases use nightly-tag.txt this way. Add a name here
-// for the next repo that does the same, pointing at whatever tag actually
-// has the assets.
-var pointerAssetNames = []string{
-	"nightly-tag.txt",
-}
-
 // ResolvePointer is the one place a release's pointer asset is followed, for any
-// provider, after that provider's lookup. rel's own TagName is kept; only its
-// Assets are replaced, with those of the release the file names, a tag of the
-// same project on the same provider. AssetTag records the tag those assets
-// hang off, since that, not TagName, is the tag a download of them names. A
-// release with no pointer asset is returned as it is.
-func ResolvePointer(ctx context.Context, p Provider, source string, rel Release) (Release, error) {
-	var pointer string
-	for _, a := range rel.Assets {
-		if slices.Contains(pointerAssetNames, a.Name) {
-			pointer = a.Name
-			break
-		}
-	}
-	if pointer == "" {
+// provider, after that provider's lookup. The pointer is the spec's, the name of
+// an asset whose content is a tag; a spec with none follows nothing. rel's own
+// TagName is kept; only its Assets are replaced, with those of the release the
+// file names, a tag of the same project on the same provider, and the release
+// that names is not itself followed. AssetTag records the tag those assets hang
+// off, since that, not TagName, is the tag a download of them names. A release
+// without the pointer asset is returned as it is.
+func ResolvePointer(ctx context.Context, p Provider, source string, rel Release, spec Spec) (Release, error) {
+	pointer := spec.Pointer
+	if pointer == "" || !slices.ContainsFunc(rel.Assets, func(a Asset) bool { return a.Name == pointer }) {
 		return rel, nil
 	}
 

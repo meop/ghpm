@@ -140,6 +140,19 @@ func promptNameConflicts(keys, proposed []string, reserved map[string]string, la
 		}
 	}
 
+	if Unattended() {
+		if !anyConflict {
+			return result, nil
+		}
+		var clash []string
+		for i, c := range conflicts {
+			if c {
+				clash = append(clash, result[i])
+			}
+		}
+		return nil, fmt.Errorf("%s: %s taken, and nobody to ask for another: %s", label, headerOK, strings.Join(clash, ", "))
+	}
+
 	header := headerOK
 	if anyConflict {
 		header = headerConflict
@@ -263,7 +276,7 @@ func selectItems[C selectCandidate](candidates []C, label, noun string) ([]C, er
 	if len(candidates) == 0 {
 		return nil, nil
 	}
-	if len(candidates) == 1 {
+	if len(candidates) == 1 || Unattended() {
 		return candidates, nil
 	}
 	items := make([]string, len(candidates))
@@ -300,6 +313,12 @@ func SelectBins(candidates []BinCandidate, label string) ([]BinCandidate, error)
 		return candidates, nil
 	}
 	preferred, hidden := rankBins(candidates, label)
+	if Unattended() {
+		if len(preferred) == 0 {
+			return nil, noChoice(label, "several executables fit", binItems(candidates))
+		}
+		return preferred, nil
+	}
 	return ui.Prompt(func() ([]BinCandidate, error) {
 		return promptBinsWithShowMore(preferred, hidden, label)
 	})

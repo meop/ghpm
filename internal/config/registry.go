@@ -20,13 +20,16 @@ import (
 )
 
 // RegistryEntry is one registry entry: where a package lives, a one-sentence
-// description of it for find and info to show, and any other names it goes by.
-// The entry's key is the name gitbin installs it under; an alias is a second way
-// to say that name (ripgrep for rg), never a second name to install it as.
+// description of it for find and info to show, any other names it goes by, and
+// how its releases are tagged. The entry's key is the name gitbin installs it
+// under; an alias is a second way to say that name (ripgrep for rg), never a
+// second name to install it as.
 type RegistryEntry struct {
 	Source  string
 	Descr   string
 	Aliases []string
+	// Spec is the entry's `tag` and `pointer`
+	Spec
 }
 
 // HostConflict is a host that two registry files give different providers.
@@ -75,6 +78,12 @@ func (r *Registry) Add(name string, e RegistryEntry) {
 		if have.Descr == "" {
 			entries[i].Descr = e.Descr
 		}
+		if have.Tag == "" {
+			entries[i].Tag = e.Tag
+		}
+		if have.Pointer == "" {
+			entries[i].Pointer = e.Pointer
+		}
 		for _, a := range e.Aliases {
 			if !slices.Contains(have.Aliases, a) {
 				entries[i].Aliases = append(entries[i].Aliases, a)
@@ -122,6 +131,26 @@ func (r Registry) EntryFor(name, source string) RegistryEntry {
 	return r.Entry(name)
 }
 
+// SpecFor is the tag template and pointer the registry has for the package name
+// installed from source: its entry of that name for that source, else any entry
+// for that source. A package the registry does not have, or has from another
+// source, gets the zero Spec, the defaults.
+func (r Registry) SpecFor(name, source string) Spec {
+	for _, e := range r.Pkgs[name] {
+		if e.Source == source {
+			return e.Spec
+		}
+	}
+	for _, n := range r.Names() {
+		for _, e := range r.Pkgs[n] {
+			if e.Source == source {
+				return e.Spec
+			}
+		}
+	}
+	return Spec{}
+}
+
 // Hosts' providers a registry file may state.
 var registryProviders = []string{"github", "gitlab"}
 
@@ -134,6 +163,8 @@ type pkgTOML struct {
 	Source  string   `toml:"source"`
 	Descr   string   `toml:"descr"`
 	Aliases []string `toml:"aliases"`
+	Tag     string   `toml:"tag"`
+	Pointer string   `toml:"pointer"`
 }
 
 type hostTOML struct {
@@ -154,12 +185,19 @@ type registryFile struct {
 //	descr = "Line-oriented regex search tool."
 //	aliases = ["ripgrep"]
 //
+//	[pkg.bun]
+//	source = "github.com/oven-sh/bun"
+//	tag = "bun-v{version}"
+//
 //	[host."git.example.org"]
 //	provider = "gitlab"
 //
-// A key gitbin does not know, a package without a source, a provider it does not
-// speak, or a value of the wrong type is an error: the registry and gitbin change
-// together. path only names the file in error messages.
+// `tag` is the tag template, with {version} exactly once ("v{version}" when
+// absent), and `pointer` the name of an asset whose content is the tag that holds
+// the binaries. A key gitbin does not know, a package without a source, a tag
+// without one {version}, a pointer that is not a file name, a provider it does
+// not speak, or a value of the wrong type is an error: the registry and gitbin
+// change together. path only names the file in error messages.
 func parseRegistryFile(data []byte, path string) (registryFile, error) {
 	var generic map[string]any
 	if _, err := toml.Decode(string(data), &generic); err != nil {
@@ -196,7 +234,19 @@ func parseRegistryFile(data []byte, path string) (registryFile, error) {
 		if e.Source == "" {
 			return registryFile{}, fmt.Errorf("malformed %s: pkg.%s has no source", path, name)
 		}
-		f.pkgs[name] = RegistryEntry{Source: e.Source, Descr: e.Descr, Aliases: slices.DeleteFunc(e.Aliases, func(a string) bool { return a == "" })}
+		entry := RegistryEntry{Source: e.Source, Descr: e.Descr, Aliases: slices.DeleteFunc(e.Aliases, func(a string) bool { return a == "" })}
+		if e.Tag != "" {
+			tag, err := ParseTagTemplate(e.Tag)
+			if err != nil {
+				return registryFile{}, fmt.Errorf("malformed %s: pkg.%s: %w", path, name, err)
+			}
+			entry.Tag = tag
+		}
+		if strings.ContainsAny(e.Pointer, "/\\") || e.Pointer == "." || e.Pointer == ".." {
+			return registryFile{}, fmt.Errorf("malformed %s: pkg.%s: pointer %q is not a file name", path, name, e.Pointer)
+		}
+		entry.Pointer = e.Pointer
+		f.pkgs[name] = entry
 	}
 	for host, h := range raw.Host {
 		if host == "" {

@@ -73,7 +73,7 @@ type releaseForProvider struct {
 	matched config.Constraint
 }
 
-func (c *releaseForProvider) GetLatestRelease(context.Context, string) (provider.Release, error) {
+func (c *releaseForProvider) GetLatestRelease(context.Context, string, provider.Spec) (provider.Release, error) {
 	return provider.Release{TagName: "latest"}, nil
 }
 
@@ -81,7 +81,7 @@ func (c *releaseForProvider) GetReleaseByTag(_ context.Context, _, tag string) (
 	return provider.Release{TagName: "tag " + tag}, nil
 }
 
-func (c *releaseForProvider) FindLatestMatching(_ context.Context, _ string, con config.Constraint) (provider.Release, error) {
+func (c *releaseForProvider) FindLatestMatching(_ context.Context, _ string, con config.Constraint, _ provider.Spec) (provider.Release, error) {
 	c.matched = con
 	return provider.Release{TagName: "matching"}, nil
 }
@@ -89,6 +89,7 @@ func (c *releaseForProvider) FindLatestMatching(_ context.Context, _ string, con
 func TestReleaseFor(t *testing.T) {
 	cases := []struct {
 		ver   string
+		spec  string
 		want  string
 		level config.PinLevel
 	}{
@@ -96,13 +97,16 @@ func TestReleaseFor(t *testing.T) {
 		{ver: "2", want: "matching", level: config.PinMajor},
 		{ver: "2.2", want: "matching", level: config.PinMinor},
 		{ver: "v2", want: "matching", level: config.PinMajor},
-		{ver: "2.2.6", want: "tag 2.2.6"},
+		{ver: "2.2.6", want: "tag v2.2.6"},
 		{ver: "v2.2.6", want: "tag v2.2.6"},
+		{ver: "2.2.6", spec: "{version}", want: "tag 2.2.6"},
+		{ver: "2.2.6", spec: "rust-v{version}", want: "tag rust-v2.2.6"},
+		{ver: "v2.2.6", spec: "@biomejs/biome@{version}", want: "tag @biomejs/biome@2.2.6"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.ver, func(t *testing.T) {
+		t.Run(tc.ver+tc.spec, func(t *testing.T) {
 			p := &releaseForProvider{}
-			rel, err := provider.ReleaseFor(context.Background(), p, "github.com/o/r", tc.ver)
+			rel, err := provider.ReleaseFor(context.Background(), p, "github.com/o/r", tc.ver, provider.Spec{Tag: config.TagTemplate(tc.spec)})
 			if err != nil {
 				t.Fatalf("ReleaseFor(%q): %v", tc.ver, err)
 			}
@@ -117,7 +121,7 @@ func TestReleaseFor(t *testing.T) {
 }
 
 func TestReleaseFor_BadVersion(t *testing.T) {
-	if _, err := provider.ReleaseFor(context.Background(), &releaseForProvider{}, "github.com/o/r", "not-a-version"); err == nil {
+	if _, err := provider.ReleaseFor(context.Background(), &releaseForProvider{}, "github.com/o/r", "not-a-version", provider.Spec{}); err == nil {
 		t.Error("expected an error for a version that is not one")
 	}
 }

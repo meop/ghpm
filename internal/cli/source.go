@@ -19,6 +19,8 @@ type pickedSource struct {
 	name    string
 	source  string
 	release *provider.Release
+	// spec is the registry's tag template and pointer for the source
+	spec provider.Spec
 }
 
 // hostOf is the host of a source
@@ -53,7 +55,7 @@ func chooseSource(ctx context.Context, ci *cmdInit, typed, ver string) (pickedSo
 			return pickedSource{}, err
 		}
 	}
-	return pickedSource{name: pick.Name, source: pick.Source, release: pick.Release}, nil
+	return pickedSource{name: pick.Name, source: pick.Source, release: pick.Release, spec: ci.registry.SpecFor(pick.Name, pick.Source)}, nil
 }
 
 // pickMatch is the user's choice among several matches, rows in host order:
@@ -135,5 +137,5 @@ func releaseOf(ctx context.Context, client provider.Provider, p pickedSource, ve
 	if p.release != nil {
 		return *p.release, nil
 	}
-	return provider.ReleaseFor(ctx, client, p.source, ver)
+	return provider.ReleaseFor(ctx, client, p.source, ver, p.spec)
 }

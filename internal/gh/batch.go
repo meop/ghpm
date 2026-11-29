@@ -3,6 +3,7 @@ package gh
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -41,16 +42,11 @@ type releaseField struct {
 	LatestRelease *struct {
 		TagName string `json:"tagName"`
 	} `json:"latestRelease"`
-	VRefs *struct {
+	Refs *struct {
 		Nodes []struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
-	} `json:"vRefs"`
-	NvRefs *struct {
-		Nodes []struct {
-			Name string `json:"name"`
-		} `json:"nodes"`
-	} `json:"nvRefs"`
+	} `json:"tagRefs"`
 }
 
 // restWorkers bounds the REST update checks made at once
@@ -108,22 +104,33 @@ func BatchLatestVersions(ctx context.Context, items []BatchItem, cacheTTL string
 	return results
 }
 
-// restLatest is one item's latest tag by REST: the latest release's, or for a
-// pinned install the newest tag its pin matches.
+// restLatest is one item's latest tag by REST: the latest release's when it is
+// one of the item's template, else the newest such tag; for a pinned install the
+// newest tag its pin matches.
 func restLatest(ctx context.Context, item BatchItem) BatchResult {
 	r, err := parseSource(item.Source)
 	if err != nil {
 		return BatchResult{Key: item.Key, Err: err}
 	}
 	if item.Pin.Raw == "" {
-		var rr restRelease
-		if err := r.getJSON(ctx, "releases/latest", &rr); err != nil {
-			return BatchResult{Key: item.Key, Err: err}
-		}
-		return BatchResult{Key: item.Key, LatestTag: rr.TagName}
+		tag, err := provider.LatestTag(ctx, item.Source, item.Spec, finder{r})
+		return BatchResult{Key: item.Key, LatestTag: tag, Err: err}
 	}
-	tag, err := latestMatchingTag(ctx, r, item.Pin)
+	tag, err := pinnedTag(ctx, r, item)
 	return BatchResult{Key: item.Key, LatestTag: tag, Err: err}
+}
+
+// pinnedTag is the newest stable tag in the item's pin's line, by a tag query
+func pinnedTag(ctx context.Context, r repoRef, item BatchItem) (string, error) {
+	tags, err := matchingTags(ctx, r, provider.LinePrefix(item.Spec, item.Pin))
+	if err != nil {
+		return "", err
+	}
+	tag, ok := provider.NewestTag(tags, item.Spec, item.Pin)
+	if !ok {
+		return "", fmt.Errorf("%s: %w matching %q", item.Source, provider.ErrNoMatch, item.Pin.Raw)
+	}
+	return tag, nil
 }
 
 func executeBatch(ctx context.Context, items []BatchItem, cacheTTL string) []BatchResult {
@@ -188,7 +195,10 @@ func executeBatch(ctx context.Context, items []BatchItem, cacheTTL string) []Bat
 			continue
 		}
 
-		tag, err := extractTag(rf, item.Pin)
+		tag, err := extractTag(rf, item)
+		if errors.Is(err, errNeedTags) {
+			tag, err = tagsLatest(ctx, item, rf.LatestRelease.TagName)
+		}
 		if err != nil {
 			results[i] = BatchResult{Key: item.Key, Err: err}
 			continue
@@ -209,10 +219,7 @@ func buildBatchQuery(items []BatchItem, aliases []string, ownerMap map[string][2
 		pair := ownerMap[aliases[i]]
 		fmt.Fprintf(&b, "  %s: repository(owner: %q, name: %q) {\n", aliases[i], pair[0], pair[1])
 		if item.Pin.Raw != "" {
-			vq, nvq := tagQueries(item.Pin)
-			b.WriteString("    latestRelease { tagName }\n")
-			fmt.Fprintf(&b, "    vRefs: refs(refPrefix: \"refs/tags/\", query: %q, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}, first: 100) { nodes { name } }\n", vq)
-			fmt.Fprintf(&b, "    nvRefs: refs(refPrefix: \"refs/tags/\", query: %q, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}, first: 100) { nodes { name } }\n", nvq)
+			fmt.Fprintf(&b, "    tagRefs: refs(refPrefix: \"refs/tags/\", query: %q, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}, first: 100) { nodes { name } }\n", provider.LinePrefix(item.Spec, item.Pin))
 		} else {
 			b.WriteString("    latestRelease { tagName }\n")
 		}
@@ -222,64 +229,50 @@ func buildBatchQuery(items []BatchItem, aliases []string, ownerMap map[string][2
 	return b.String()
 }
 
-// tagQueries are the tag name filters for a constraint, v-prefixed and not. GitHub takes a refPrefix only as a whole
-// ref namespace ("refs/tags/"), so the version goes in the name query, and extractTag keeps what the pin matches.
-func tagQueries(c config.Constraint) (vQuery, nvQuery string) {
-	var base string
-	if c.Level == config.PinMinor {
-		base = fmt.Sprintf("%d.%d.", c.Major, c.Minor)
-	} else {
-		base = fmt.Sprintf("%d.", c.Major)
-	}
-	return "v" + base, base
-}
+// errNeedTags says the latest release is not one of the item's template, so its
+// tags are to be asked
+var errNeedTags = errors.New("latest release is not one of the template's tags")
 
-func extractTag(rf releaseField, pin config.Constraint) (string, error) {
-	if pin.Raw == "" {
+// extractTag is the item's tag from its part of the batch's answer: the latest
+// release's when that is one of the item's template, errNeedTags when it is not,
+// and for a pin the newest tag of its line. GitHub takes a refPrefix only as a whole ref
+// namespace ("refs/tags/"), so the prefix goes in the name query, and what
+// comes back is filtered here.
+func extractTag(rf releaseField, item BatchItem) (string, error) {
+	if item.Pin.Raw == "" {
 		if rf.LatestRelease == nil {
 			return "", fmt.Errorf("no latest release returned")
 		}
+		if !provider.Usable(rf.LatestRelease.TagName, item.Spec) {
+			return "", errNeedTags
+		}
 		return rf.LatestRelease.TagName, nil
 	}
-
-	var candidates []string
-	if rf.VRefs != nil {
-		for _, n := range rf.VRefs.Nodes {
-			candidates = append(candidates, n.Name)
+	var tags []string
+	if rf.Refs != nil {
+		for _, n := range rf.Refs.Nodes {
+			tags = append(tags, n.Name)
 		}
 	}
-	if rf.NvRefs != nil {
-		for _, n := range rf.NvRefs.Nodes {
-			candidates = append(candidates, n.Name)
-		}
-	}
-	best := func(keep func(string) bool) string {
-		bestTag := ""
-		for _, tag := range candidates {
-			if isPrereleaseName(tag) || !config.Matches(pin, tag) || !keep(tag) {
-				continue
-			}
-			if bestTag == "" || config.CompareVersions(tag, bestTag) > 0 {
-				bestTag = tag
-			}
-		}
-		return bestTag
-	}
-	// where two tags carry the version, as a fork's own beside its upstream's can, the prefix of the latest
-	// release wins, as it does for an exact pin
-	if rf.LatestRelease != nil {
-		latest := tagPrefix(rf.LatestRelease.TagName)
-		if tag := best(func(t string) bool { return tagPrefix(t) == latest }); tag != "" {
-			return tag, nil
-		}
-	}
-	if tag := best(func(string) bool { return true }); tag != "" {
+	if tag, ok := provider.NewestTag(tags, item.Spec, item.Pin); ok {
 		return tag, nil
 	}
-	return "", fmt.Errorf("no release found matching %q", pin.Raw)
+	return "", fmt.Errorf("%s: %w matching %q", item.Source, provider.ErrNoMatch, item.Pin.Raw)
 }
 
-func tagPrefix(tag string) string { return provider.TagPrefix(tag) }
-
-// isPrereleaseName reports whether a tag names a pre-release (v1.0.0-rc.1), whether or not GitHub flags it as one.
-func isPrereleaseName(tag string) bool { return config.IsPrerelease(tag) }
+// tagsLatest is the item's newest stable tag of its template by a tag query, for a repo whose latest
+// release is another's
+func tagsLatest(ctx context.Context, item BatchItem, latest string) (string, error) {
+	r, err := parseSource(item.Source)
+	if err != nil {
+		return "", err
+	}
+	tags, err := matchingTags(ctx, r, item.Spec.Tag.Prefix())
+	if err != nil {
+		return "", err
+	}
+	if tag, ok := provider.NewestTag(tags, item.Spec, config.Constraint{}); ok {
+		return tag, nil
+	}
+	return "", provider.NoTagMatch(item.Source, item.Spec, latest)
+}

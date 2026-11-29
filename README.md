@@ -67,8 +67,8 @@ gitbin list fzf rip         # show only packages a term starts a word of
 gitbin find fzf             # list registry packages by name, alias, source or description
 gitbin find regex           # ...when what you remember is what the tool does
 gitbin find junegunn/fzf    # which known hosts have that project, with what release, and which failed to answer
-gitbin info fzf             # show available releases and assets
-gitbin info fzf@0           # ...and the assets of the newest release a pin allows, as add would pick it
+gitbin info fzf             # show the latest release and its assets
+gitbin info fzf@0           # the newest release a pin allows, as add would pick it
 gitbin outdated             # check for updates
 gitbin outdated fzf         # check updates for only packages a term starts a word of
 
@@ -176,6 +176,14 @@ source = "github.com/BurntSushi/ripgrep"
 descr = "Recursively search directories with regex, respecting gitignore."
 aliases = ["ripgrep"]
 
+[pkg.bun]
+source = "github.com/oven-sh/bun"
+tag = "bun-v{version}"
+
+[pkg.llama.cpp]
+source = "github.com/ggml-org/llama.cpp"
+pointer = "nightly-tag.txt"
+
 [host."gitlab.gnome.org"]
 provider = "gitlab"
 ```
@@ -184,6 +192,17 @@ provider = "gitlab"
 about the tool, shown as a column by `gitbin find` and under the header by `gitbin info`. `aliases` is optional too —
 other names the tool is commonly called, accepted wherever the key is: `gitbin add ripgrep` installs `rg`. The package
 is always installed, listed and shimmed under its key.
+
+`tag` is optional: how the project names its release tags, with `{version}` standing for the version and everything else
+literal (`{version}`, `rust-v{version}`, `bun-v{version}`, `jq-{version}`, `@biomejs/biome@{version}`). It must hold
+`{version}` exactly once. Without it a package's tags are `v{version}`, as are those of a package the registry does not
+have, added by its full path. A project that tags another way needs an entry: gitbin asks for the project's latest
+release, and if its tag is not one of the template's it says so and what entry would fit, and a pin looks only at tags
+of the template.
+
+`pointer` is optional too: the name of an asset (`nightly-tag.txt`) whose content is the tag that holds the binaries. A
+release with that asset is installed as the version its own tag says, with the assets of the tag the file names, a tag
+of the same project; the file is followed once. Without it no asset is read as a pointer.
 
 `[host."<host>"]` says which provider (`github` or `gitlab`) a host other than `github.com` and `gitlab.com` speaks, for
 a host that should not be probed. Hosts are merged across files; if two files give one host different providers, that
@@ -228,12 +247,18 @@ path you gave it:
   and skips the name. A host that failed is reported as failed, never as not having the project. A name nothing has is
   skipped and the rest go on.
 
-GitLab works as GitHub does, on `gitlab.com` and on self-managed hosts, with projects in nested groups. A GitLab release
-has no prerelease flag, so a tag that names one (`v1.2.0-rc.1`) is one, and a release dated in the future (an upcoming
-release) is never taken for the latest; both can still be asked for by their tag. A release's assets are its links. Once
-something is installed from a host that was probed, its provider is kept in the manifest, so the next run does not probe
-it again; a probe made by `find`, or for a host nothing is installed from, is forgotten. `gitbin tidy` drops a kept host
-no installed package is on, and one the registry now states.
+GitLab works as GitHub does, on `gitlab.com` and on self-managed hosts, with projects in nested groups. No release list
+is ever read. A floating install, `sync` and `outdated` ask each host for its latest release alone (GitHub's
+`releases/latest`, GitLab's `releases/permalink/latest`), which is the answer when its tag is one of the package's `tag`
+template and no prerelease; when it is not, as in a repo that tags several products, the project's tags that start with
+the template's text before `{version}` are asked for, and the newest stable one that has a release is taken. An exact
+pin (`jq@1.8.1`) asks for the one release of the tag the template makes of the version, and a major or minor pin
+(`jq@1`, `jq@1.8`) for the newest stable tag of its line, by the same query with the line added to the prefix (`v1.`). A
+GitLab release has no prerelease flag, so a tag that names one (`v1.2.0-rc.1`) is one, and a release dated in the future
+(an upcoming release) is never taken for the latest; both can still be asked for by their tag. A release's assets are
+its links. Once something is installed from a host that was probed, its provider is kept in the manifest, so the next
+run does not probe it again; a probe made by `find`, or for a host nothing is installed from, is forgotten. `gitbin
+tidy` drops a kept host no installed package is on, and one the registry now states.
 
 `gitbin pull` also moves the tool gitbin uses itself, kept under `~/.gitbin/vendor/`, to its latest release:
 [wedge](https://github.com/meop/wedge), whose `mallet` stamps its shims. It says what it checked and what changed. No
@@ -247,10 +272,15 @@ against their signature by the meop release key. Shims keep the wedge they were 
 - Each downloaded asset's SHA256 is checked before it is used, against the digest GitHub reports or, on GitLab, the
   release's checksum list (`checksums.txt`, `SHA256SUMS`: `sha256sum` format); a mismatch fails the install (bypass with
   `--skip-hash-check`). An asset the release gives no checksum for installs unchecked
-- A release whose only asset is `nightly-tag.txt` points at another tag of the same project, whose assets it uses; this
-  works the same on either host
-- `sync` keeps the choices you made at install time — which binaries to add, what to name them — as long as a release
-  offers the same binaries and fonts; if that set changes, it asks again from scratch
+- A package whose registry entry has a `pointer` (llama.cpp's `nightly-tag.txt`) installs from the tag the pointer asset
+  names, in a release that holds only that asset; this works the same on either host
+- `sync` keeps the choices you made at install time — which asset, which binaries to add, what to name them — as long as
+  a release offers the same ones; if that set changes, it asks again from scratch. They are kept as templates, the
+  version and your system and architecture in a name written `{version}`, `{os}` and `{arch}`
+  (`jq-{version}-{os}-{arch}`), so the next release's file is found by name. A binary that is the only executable of
+  what you chose is named for the package: `jq-linux-amd64` is `jq`
+- With `--yes`, `--non-interactive`, or no terminal, nothing is ever asked: the choice gitbin would make on its own is
+  taken, and where it needs yours (several assets fit, a name is taken) the package fails with the candidates named
 - A package that fails partway is rolled back to the version you had, so re-running the command simply retries it; other
   packages in the same run are unaffected
 - `gitbin upgrade` replaces only the gitbin the install script put in `~/.gitbin/bin`. One installed another way (a

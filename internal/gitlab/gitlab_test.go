@@ -48,7 +48,7 @@ func TestLatest_IsTheNewestStableAndNeverUpcoming(t *testing.T) {
 	s := fake(t, "v3.0.0", "v2.1.0-rc.1", "v2.0.0", "v1.0.0")
 	s.Releases["group/sub/tool"][0].Upcoming = true
 
-	rel, err := gitlab.New().GetLatestRelease(ctx, src)
+	rel, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{})
 	if err != nil || rel.TagName != "v2.0.0" || rel.IsPrerelease {
 		t.Fatalf("%+v, %v", rel, err)
 	}
@@ -56,11 +56,11 @@ func TestLatest_IsTheNewestStableAndNeverUpcoming(t *testing.T) {
 
 func TestLatest_NothingStableIsNoMatch(t *testing.T) {
 	fake(t, "v1.0.0-rc.1")
-	_, err := gitlab.New().GetLatestRelease(ctx, src)
+	_, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{})
 	if !provider.Absent(err) {
 		t.Errorf("%v", err)
 	}
-	_, err = gitlab.New().GetLatestRelease(ctx, "gitlab.com/no/such")
+	_, err = gitlab.New().GetLatestRelease(ctx, "gitlab.com/no/such", provider.Spec{})
 	if !errors.Is(err, provider.ErrNotFound) {
 		t.Errorf("an unknown project is not found: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestLatest_NothingStableIsNoMatch(t *testing.T) {
 
 func TestNestedGroupsAreOneEscapedProjectID(t *testing.T) {
 	s := fake(t, "v1.0.0")
-	if _, err := gitlab.New().GetLatestRelease(ctx, src); err != nil {
+	if _, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{}); err != nil {
 		t.Fatal(err)
 	}
 	if calls := s.Calls(); len(calls) == 0 || !strings.HasPrefix(calls[0], "GET /api/v4/projects/group%2Fsub%2Ftool/releases") {
@@ -86,19 +86,19 @@ func TestPins(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rel, err := g.FindLatestMatching(ctx, src, c)
+		rel, err := g.FindLatestMatching(ctx, src, c, provider.Spec{})
 		if err != nil || rel.TagName != tc.want {
 			t.Errorf("pin %s: %+v, %v; want %s", tc.pin, rel, err, tc.want)
 		}
 	}
 	if c, _ := config.ParseConstraint("3"); true {
-		if _, err := g.FindLatestMatching(ctx, src, c); !provider.Absent(err) {
+		if _, err := g.FindLatestMatching(ctx, src, c, provider.Spec{}); !provider.Absent(err) {
 			t.Errorf("an upcoming release is not matched: %v", err)
 		}
 	}
 
-	// an exact version is the tag under any prefix, and a prerelease is there for the asking
-	rel, err := g.GetReleaseByTag(ctx, src, "2.4.1")
+	// a tag is fetched as given, a prerelease is there for the asking, and a version is not a tag
+	rel, err := g.GetReleaseByTag(ctx, src, "v2.4.1")
 	if err != nil || rel.TagName != "v2.4.1" {
 		t.Errorf("%+v, %v", rel, err)
 	}
@@ -112,6 +112,9 @@ func TestPins(t *testing.T) {
 	}
 	if _, err := g.GetReleaseByTag(ctx, src, "9.9.9"); !provider.Absent(err) {
 		t.Errorf("%v", err)
+	}
+	if _, err := g.GetReleaseByTag(ctx, src, "2.4.1"); !provider.Absent(err) {
+		t.Errorf("no list is read for the tag a version would be under: %v", err)
 	}
 }
 
@@ -127,7 +130,7 @@ func TestLinksAreAssets(t *testing.T) {
 			{Name: "a/b", URL: "https://example.org/", Type: "other"},
 		},
 	})
-	rel, err := gitlab.New().GetLatestRelease(ctx, src)
+	rel, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +173,7 @@ func TestChecksums_ReadsAnyChecksumListInTheRelease(t *testing.T) {
 		{Name: "tool_linux.tar.gz"}, {Name: "tool_win.zip"}, {Name: "tool_mac.tar.gz"},
 		{Name: "checksums.txt", Body: []byte(a + "  tool_linux.tar.gz\n" + b + " *tool_win.zip\n")}}})
 	g := gitlab.New()
-	rel, _ := g.GetLatestRelease(ctx, src)
+	rel, _ := g.GetLatestRelease(ctx, src, provider.Spec{})
 	sums, err := g.Checksums(ctx, src, rel, rel.Assets)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +184,7 @@ func TestChecksums_ReadsAnyChecksumListInTheRelease(t *testing.T) {
 
 	// no list, no checksums, no error
 	s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v2.0.0", Assets: []fakegitlab.Asset{{Name: "tool.tar.gz"}}})
-	rel, _ = g.GetLatestRelease(ctx, src)
+	rel, _ = g.GetLatestRelease(ctx, src, provider.Spec{})
 	if sums, err := g.Checksums(ctx, src, rel, rel.Assets); err != nil || len(sums) != 0 {
 		t.Errorf("%v, %v", sums, err)
 	}
@@ -192,7 +195,7 @@ func TestToken_Precedence(t *testing.T) {
 	g := gitlab.New()
 	get := func() {
 		t.Helper()
-		if _, err := g.GetLatestRelease(ctx, src); err != nil {
+		if _, err := g.GetLatestRelease(ctx, src, provider.Spec{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -231,7 +234,7 @@ func TestSelfManaged_FileOnlyAndOwnToken(t *testing.T) {
 
 	// GITLAB_TOKEN is gitlab.com's, so a self-managed host is asked with no token
 	h.Open = true
-	if _, err := g.GetLatestRelease(ctx, "git.example.org/team/tool"); err != nil {
+	if _, err := g.GetLatestRelease(ctx, "git.example.org/team/tool", provider.Spec{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.Auth) != 0 {
@@ -240,10 +243,11 @@ func TestSelfManaged_FileOnlyAndOwnToken(t *testing.T) {
 	if _, err := token.Save("git.example.org", "self-token"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.GetLatestRelease(ctx, "git.example.org/team/tool"); err != nil {
+	if _, err := g.GetLatestRelease(ctx, "git.example.org/team/tool", provider.Spec{}); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.Auth) != 1 || h.Auth[0] != "Bearer self-token" {
+	// the permalink and the release it redirects to are two requests, each with the token
+	if len(h.Auth) != 2 || slices.Compact(slices.Clone(h.Auth))[0] != "Bearer self-token" || h.Auth[0] != h.Auth[1] {
 		t.Errorf("sent %v", h.Auth)
 	}
 	if len(s.Auth) != 0 {
@@ -294,7 +298,7 @@ func TestRateLimit(t *testing.T) {
 			reset := time.Now().Add(30 * time.Second).Truncate(time.Second)
 			s.Fail = func(*http.Request) (int, string) { return 429, "Retry later" }
 			s.FailHeaders = tc.headers(reset)
-			_, err := gitlab.New().GetLatestRelease(ctx, src)
+			_, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{})
 			if !errors.Is(err, provider.ErrRateLimited) {
 				t.Fatalf("%v", err)
 			}
@@ -304,7 +308,7 @@ func TestRateLimit(t *testing.T) {
 				}
 			}
 			s.Fail = nil
-			if _, err := gitlab.New().GetLatestRelease(ctx, src); !errors.Is(err, provider.ErrRateLimited) {
+			if _, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{}); !errors.Is(err, provider.ErrRateLimited) {
 				t.Errorf("a limited host is asked nothing more: %v", err)
 			}
 			if n := len(s.Calls()); n != 1 {
@@ -318,7 +322,7 @@ func TestConditionalRequests(t *testing.T) {
 	s := fake(t, "v1.0.0")
 	g := gitlab.New()
 	for range 2 {
-		if rel, err := g.GetLatestRelease(ctx, src); err != nil || rel.TagName != "v1.0.0" {
+		if rel, err := g.GetLatestRelease(ctx, src, provider.Spec{}); err != nil || rel.TagName != "v1.0.0" {
 			t.Fatalf("%+v, %v", rel, err)
 		}
 	}
@@ -362,27 +366,24 @@ func TestUser(t *testing.T) {
 	}
 }
 
-// a page answered from the kept copy still says there is a next one, so a list is read to its end across cached pages
+// a page answered from the kept copy still says there is a next one, so a tag query is read to its end across cached pages
 func TestPagination_ContinuesAcrossCachedPages(t *testing.T) {
 	s := fake(t)
-	// 150 newest-first releases: v2.x for 120 of them, then v0.x, which a pin on 0 can only find on page 2
-	for i := 29; i >= 0; i-- {
-		s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v0." + strconv.Itoa(i) + ".0"})
+	for i := 249; i >= 0; i-- {
+		s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v1." + strconv.Itoa(i) + ".0"})
 	}
-	for i := 119; i >= 0; i-- {
-		s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v2." + strconv.Itoa(i) + ".0"})
-	}
-	pin, _ := config.ParseConstraint("0")
+	s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v2.0.0"})
+	pin, _ := config.ParseConstraint("1")
 	cached := httpc.WithTTL(ctx, time.Hour)
 
 	for i := range 2 {
-		rel, err := gitlab.New().FindLatestMatching(cached, src, pin)
-		if err != nil || rel.TagName != "v0.29.0" {
+		rel, err := gitlab.New().FindLatestMatching(cached, src, pin, provider.Spec{})
+		if err != nil || rel.TagName != "v1.249.0" {
 			t.Fatalf("read %d: %+v, %v", i, rel, err)
 		}
 	}
-	if n := len(s.Calls()); n != 2 {
-		t.Errorf("%d requests: both pages were asked for once, and the second read came from the kept copies", n)
+	if n := len(s.Calls()); n != 4 {
+		t.Errorf("%d requests %v: the three pages and the release were asked for once, and the second read came from the kept copies", n, s.Calls())
 	}
 }
 
@@ -422,7 +423,7 @@ func TestLinkNames_URLNameOnlyWhenItIsAFile(t *testing.T) {
 		{Name: "Windows build", URL: "https://example.org/dl/tool%2Ewindows.zip?x=1", Type: "package"},
 		{Name: "Mac build", URL: "https://example.org/dl/tool.AppImage", Type: "package"},
 	}})
-	rel, err := gitlab.New().GetLatestRelease(ctx, src)
+	rel, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,5 +451,164 @@ func TestDownloadAsset_ExactNameBeforeGlob(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dest, "tool1.tar.gz")); err == nil {
 		t.Error("the glob reading matched a second asset")
+	}
+}
+
+// asked counts the requests a fake was given: tag queries, release lists, which are never asked, and the permalinks
+// that are the single-request lookups of the latest
+func asked(s *fakegitlab.Server) (tags, lists, permalinks int) {
+	for _, c := range s.Calls() {
+		switch {
+		case strings.Contains(c, "/releases/permalink/latest"):
+			permalinks++
+		case strings.Contains(c, "/repository/tags"):
+			tags++
+		case strings.HasSuffix(c, "/releases") || strings.Contains(c, "/releases?"):
+			lists++
+		}
+	}
+	return tags, lists, permalinks
+}
+
+func TestLatest_UsesThePermalinkAloneAndFollowsItsRedirect(t *testing.T) {
+	s := fake(t, "v2.0.0", "v1.0.0")
+	s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v2.1.0", Assets: []fakegitlab.Asset{{Name: "tool_linux_amd64.tar.gz", Body: []byte("x")}}})
+
+	rel, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{})
+	if err != nil || rel.TagName != "v2.1.0" || len(rel.Assets) != 1 {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+	if tags, lists, links := asked(s); tags != 0 || lists != 0 || links != 1 {
+		t.Errorf("tags %d, lists %d, permalinks %d, calls %v", tags, lists, links, s.Calls())
+	}
+}
+
+func TestLatest_AskstheTagsWhenThePermalinkIsNotTheTemplates(t *testing.T) {
+	t.Run("a tag that names a prerelease", func(t *testing.T) {
+		s := fake(t, "v2.1.0-rc.1", "v2.0.0", "v1.0.0")
+		rel, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{})
+		if err != nil || rel.TagName != "v2.0.0" {
+			t.Fatalf("%+v, %v", rel, err)
+		}
+		if tags, lists, links := asked(s); tags != 1 || lists != 0 || links != 1 {
+			t.Errorf("tags %d, lists %d, permalinks %d, calls %v", tags, lists, links, s.Calls())
+		}
+		if got := s.Calls(); !slices.Contains(got, "GET /api/v4/projects/group%2Fsub%2Ftool/repository/tags") {
+			t.Errorf("the tag query is the tag list, searched: %v", got)
+		}
+	})
+	t.Run("an upcoming release", func(t *testing.T) {
+		s := fake(t, "v2.0.0", "v1.0.0")
+		s.Fail = func(r *http.Request) (int, string) {
+			if strings.HasSuffix(r.URL.Path, "/releases/permalink/latest") {
+				return http.StatusOK, `{"tag_name":"v9.0.0","upcoming_release":true,"assets":{"links":[]}}`
+			}
+			return 0, ""
+		}
+		rel, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{})
+		if err != nil || rel.TagName != "v2.0.0" {
+			t.Fatalf("%+v, %v", rel, err)
+		}
+		if tags, lists, _ := asked(s); tags != 1 || lists != 0 {
+			t.Errorf("calls %v", s.Calls())
+		}
+	})
+	t.Run("a project that tags another way", func(t *testing.T) {
+		s := fake(t, "16.0.0", "15.0.0")
+		_, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{})
+		want := `gitlab.com/group/sub/tool: no release tag matches "v{version}" (latest is "16.0.0"); add a registry entry with tag = "{version}"`
+		if err == nil || err.Error() != want {
+			t.Errorf("%v, want %s", err, want)
+		}
+		rel, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{Tag: "{version}"})
+		if err != nil || rel.TagName != "16.0.0" {
+			t.Errorf("%+v, %v", rel, err)
+		}
+		if _, lists, _ := asked(s); lists != 0 {
+			t.Errorf("calls %v", s.Calls())
+		}
+	})
+	t.Run("a host without the permalink has no latest", func(t *testing.T) {
+		s := fake(t, "v2.0.0", "v1.0.0")
+		s.Fail = func(r *http.Request) (int, string) {
+			if strings.HasSuffix(r.URL.Path, "/releases/permalink/latest") {
+				return http.StatusNotFound, `{"message":"404 Not Found"}`
+			}
+			return 0, ""
+		}
+		if _, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{}); !provider.Absent(err) {
+			t.Fatalf("%v", err)
+		}
+		if tags, lists, _ := asked(s); tags != 0 || lists != 0 {
+			t.Errorf("calls %v", s.Calls())
+		}
+	})
+	t.Run("a failure that is not an absence is the answer", func(t *testing.T) {
+		s := fake(t, "v2.0.0")
+		s.Fail = func(r *http.Request) (int, string) {
+			if strings.HasSuffix(r.URL.Path, "/releases/permalink/latest") {
+				return http.StatusBadGateway, "bad gateway"
+			}
+			return 0, ""
+		}
+		if _, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{}); err == nil {
+			t.Fatal("no error")
+		}
+		if tags, lists, _ := asked(s); tags != 0 || lists != 0 {
+			t.Errorf("calls %v", s.Calls())
+		}
+	})
+}
+
+func TestTagTemplates(t *testing.T) {
+	s := fake(t)
+	for _, tag := range []string{"zcode-cli-v3.18.0", "zcode-cli-v3.17.2", "v3.19.0", "zcode-cli-v4.0.0-rc.1"} {
+		s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: tag})
+	}
+	s.Tags["group/sub/tool"] = []string{"zcode-cli-v3.20.0"}
+	spec := provider.Spec{Tag: "zcode-cli-v{version}"}
+	g := gitlab.New()
+
+	rel, err := g.GetLatestRelease(ctx, src, spec)
+	if err != nil || rel.TagName != "zcode-cli-v3.18.0" {
+		t.Fatalf("the permalink is the latest release, and fits: %+v, %v", rel, err)
+	}
+	pin, _ := config.ParseConstraint("3")
+	rel, err = g.FindLatestMatching(ctx, src, pin, spec)
+	if err != nil || rel.TagName != "zcode-cli-v3.18.0" {
+		t.Fatalf("a tag with no release is passed over: %+v, %v", rel, err)
+	}
+	rel, err = g.FindLatestMatching(ctx, src, pin, provider.Spec{})
+	if err != nil || rel.TagName != "v3.19.0" {
+		t.Errorf("the default template's tags are another stream: %+v, %v", rel, err)
+	}
+}
+
+func TestPinsAndExactTagsAreNeverTheLatest(t *testing.T) {
+	s := fake(t, "v2.1.0", "v2.0.0", "v1.4.0")
+	g := gitlab.New()
+	pin, _ := config.ParseConstraint("1")
+	if rel, err := g.FindLatestMatching(ctx, src, pin, provider.Spec{}); err != nil || rel.TagName != "v1.4.0" {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+	if rel, err := g.GetReleaseByTag(ctx, src, "v2.0.0"); err != nil || rel.TagName != "v2.0.0" {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+	if tags, lists, links := asked(s); tags != 1 || lists != 0 || links != 0 {
+		t.Errorf("tags %d, lists %d, permalinks %d, calls %v", tags, lists, links, s.Calls())
+	}
+	if got := s.Calls(); !slices.Contains(got, "GET /api/v4/projects/group%2Fsub%2Ftool/releases/v1%2E4%2E0") {
+		t.Errorf("the release of the tag found is fetched by tag: %v", got)
+	}
+}
+
+func TestBatch_FloatingChecksUseThePermalink(t *testing.T) {
+	s := fake(t, "v2.1.0", "v2.0.0")
+	res := gitlab.New().BatchLatestVersions(ctx, []provider.BatchItem{{Key: "a", Source: src}}, "0s")
+	if res[0].Err != nil || res[0].LatestTag != "v2.1.0" {
+		t.Fatalf("%+v", res[0])
+	}
+	if tags, lists, links := asked(s); tags != 0 || lists != 0 || links != 1 {
+		t.Errorf("tags %d, lists %d, permalinks %d, calls %v", tags, lists, links, s.Calls())
 	}
 }

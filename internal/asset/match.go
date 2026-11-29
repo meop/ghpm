@@ -317,9 +317,19 @@ func tokenBoundaries(name string) []int {
 // together; "x86_64-codex" and "x86_64_codex" both recognize "x86_64" whole
 // regardless of which delimiter borders it, for the same reason.
 func looseTokenize(name, pkgName string) []string {
+	spans := looseSpans(name, pkgName)
+	out := make([]string, len(spans))
+	for i, sp := range spans {
+		out[i] = name[sp[0]:sp[1]]
+	}
+	return out
+}
+
+// looseSpans is looseTokenize's tokens as the [start, end) ranges of name they are.
+func looseSpans(name, pkgName string) [][2]int {
 	pkgTokens := Tokenize(pkgName)
 	bounds := tokenBoundaries(name)
-	var out []string
+	var out [][2]int
 	pos := 0
 	for pos < len(name) {
 		next := -1
@@ -342,7 +352,7 @@ func looseTokenize(name, pkgName string) []string {
 				}
 			}
 		}
-		out = append(out, name[pos:next])
+		out = append(out, [2]int{pos, next})
 		pos = next
 		if pos < len(name) && isTokenDelim(name[pos]) {
 			pos++
@@ -664,11 +674,30 @@ func PromptFromCandidates(ac AssetCandidates, label string) (provider.Asset, err
 	if ac.Chosen.Name != "" {
 		return ac.Chosen, nil
 	}
+	if Unattended() {
+		if len(ac.Compatible) == 1 {
+			return ac.Compatible[0], nil
+		}
+		return provider.Asset{}, noChoice(label, "several assets fit", assetNames(ac.Compatible, ac.Hidden))
+	}
 	// The Prompt bracket spans the whole interaction, including any show-more
 	// expansion, so the inner helpers render + read without their own Break.
 	return ui.Prompt(func() (provider.Asset, error) {
 		return promptWithShowMore(ac.Compatible, ac.Hidden, label)
 	})
+}
+
+// assetNames are the names of the compatible assets, or of the rest when none is
+func assetNames(compatible, hidden []provider.Asset) []string {
+	list := compatible
+	if len(list) == 0 {
+		list = hidden
+	}
+	names := make([]string, len(list))
+	for i, a := range list {
+		names[i] = a.Name
+	}
+	return names
 }
 
 // assetItems formats release assets as menu item bodies for ui.Menu.
@@ -718,6 +747,12 @@ func PromptSelect(msg string, assets []provider.Asset, label string) (provider.A
 func PromptAssetsMulti(ac AssetCandidates, label string) ([]provider.Asset, error) {
 	if ac.Chosen.Name != "" {
 		return []provider.Asset{ac.Chosen}, nil
+	}
+	if Unattended() {
+		if len(ac.Compatible) == 1 {
+			return ac.Compatible, nil
+		}
+		return nil, noChoice(label, "several assets fit", assetNames(ac.Compatible, ac.Hidden))
 	}
 	return ui.Prompt(func() ([]provider.Asset, error) {
 		return promptMultiWithShowMore(ac.Compatible, ac.Hidden, label)

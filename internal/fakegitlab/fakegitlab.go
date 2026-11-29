@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,6 +63,8 @@ type Server struct {
 	mu sync.Mutex
 	// Releases are each project's ("group/sub/project"), newest first.
 	Releases map[string][]Release
+	// Tags are each project's tags that have no release, beside those that do.
+	Tags map[string][]string
 	// Token is the token the server takes; Open lets a request with none be
 	// answered, as for a public project.
 	Token string
@@ -88,7 +91,7 @@ type Server struct {
 // the token in Token and answers a request with none.
 func New(t *testing.T) *Server {
 	t.Helper()
-	s := &Server{Releases: map[string][]Release{}, Token: Token, Open: true}
+	s := &Server{Releases: map[string][]Release{}, Tags: map[string][]string{}, Token: Token, Open: true}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.Close)
 	prev := gitlab.APIBase
@@ -111,7 +114,7 @@ func (s *Server) Host(name string) *Server {
 	if h, ok := s.hosts[name]; ok {
 		return h
 	}
-	h := &Server{Server: s.Server, host: name, Releases: map[string][]Release{}, Token: Token, Open: true}
+	h := &Server{Server: s.Server, host: name, Releases: map[string][]Release{}, Tags: map[string][]string{}, Token: Token, Open: true}
 	if s.hosts == nil {
 		s.hosts = map[string]*Server{}
 	}
@@ -199,34 +202,19 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serveProject(w http.ResponseWriter, r *http.Request, project string, rest []string) {
 	releases, ok := s.Releases[project]
-	if !ok {
+	if _, hasTags := s.Tags[project]; !ok && !hasTags {
 		notFound(w)
 		return
 	}
 	switch {
 	case len(rest) == 0:
 		writeJSON(w, http.StatusOK, map[string]any{"id": 1, "path_with_namespace": project})
-	case len(rest) == 1 && rest[0] == "releases":
-		perPage, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
-		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-		if perPage <= 0 {
-			perPage = 20
-		}
-		if page <= 0 {
-			page = 1
-		}
-		out := []map[string]any{}
-		for i := (page - 1) * perPage; i < len(releases) && i < page*perPage; i++ {
-			out = append(out, s.render(project, releases[i]))
-		}
-		if page*perPage < len(releases) {
-			w.Header().Set("X-Next-Page", strconv.Itoa(page+1))
-		}
-		s.writeTagged(w, r, out)
+	case len(rest) == 2 && rest[0] == "repository" && rest[1] == "tags":
+		s.serveTags(w, r, project)
 	case len(rest) == 3 && rest[0] == "releases" && rest[1] == "permalink" && rest[2] == "latest":
 		for _, rel := range releases {
 			if !rel.Upcoming {
-				s.writeTagged(w, r, s.render(project, rel))
+				http.Redirect(w, r, fmt.Sprintf("%s/api/v4/projects/%s/releases/%s", s.prefix(), url.PathEscape(project), url.PathEscape(rel.Tag)), http.StatusFound)
 				return
 			}
 		}
@@ -242,6 +230,42 @@ func (s *Server) serveProject(w http.ResponseWriter, r *http.Request, project st
 	default:
 		notFound(w)
 	}
+}
+
+// serveTags answers repository/tags?search=^<prefix>: the project's tags, with
+// and without releases, whose name starts with the prefix, by name, paged
+func (s *Server) serveTags(w http.ResponseWriter, r *http.Request, project string) {
+	var names []string
+	for _, rel := range s.Releases[project] {
+		names = append(names, rel.Tag)
+	}
+	names = append(names, s.Tags[project]...)
+	slices.Sort(names)
+	names = slices.Compact(names)
+	search := r.URL.Query().Get("search")
+	perPage, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if perPage <= 0 {
+		perPage = 20
+	}
+	if page <= 0 {
+		page = 1
+	}
+	var matched []map[string]any
+	for _, name := range names {
+		if prefix, anchored := strings.CutPrefix(search, "^"); anchored && !strings.HasPrefix(name, prefix) || !anchored && !strings.Contains(name, search) {
+			continue
+		}
+		matched = append(matched, map[string]any{"name": name, "target": "0000000000000000000000000000000000000000"})
+	}
+	out := []map[string]any{}
+	for i := (page - 1) * perPage; i < len(matched) && i < page*perPage; i++ {
+		out = append(out, matched[i])
+	}
+	if page*perPage < len(matched) {
+		w.Header().Set("X-Next-Page", strconv.Itoa(page+1))
+	}
+	s.writeTagged(w, r, out)
 }
 
 func (s *Server) serveDownload(w http.ResponseWriter, r *http.Request, project, tag, name string) {

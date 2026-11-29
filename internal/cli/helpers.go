@@ -383,15 +383,23 @@ func selectAndNameBins(bins []asset.BinCandidate, manifestKey, pkgName string, p
 	}
 	rawKeys := make([]string, len(selected))
 	proposed := proposedShimNames(manifestKey, selected)
+	// the only executable there is has no other to be told from, so it is the package's
+	only := len(bins) == 1
+	if only {
+		proposed = []string{deriveShimName(manifestKey, soleBinName(pkgBaseName(manifestKey), selected[0]))}
+	}
 	for i, s := range selected {
 		print("%s: bin found [%s]", pkgName, s.Key())
 		rawKeys[i] = s.Key()
 	}
 	shimNames := proposed
-	if hasReservedConflict(proposed, reserved) || (!pinned && needsShimRenamePrompt(pkgName, selected)) {
+	if hasReservedConflict(proposed, reserved) || (!only && !pinned && needsShimRenamePrompt(pkgName, selected)) {
 		renamed, promptErr := asset.PromptBinNames(rawKeys, proposed, reserved, pkgName)
 		if errors.Is(promptErr, asset.ErrSkip) {
 			return nil, nil, true, nil
+		}
+		if promptErr != nil {
+			return nil, nil, false, promptErr
 		}
 		if renamed != nil {
 			shimNames = renamed
@@ -402,6 +410,15 @@ func selectAndNameBins(bins []asset.BinCandidate, manifestKey, pkgName string, p
 		bin[shimNames[i]] = s.Key()
 	}
 	return bin, declinedKeys(binKeys(bins), bin), false, nil
+}
+
+// soleBinName is the name a package's only executable is shimmed as: the package's,
+// with the .exe the executable has
+func soleBinName(pkg string, bin asset.BinCandidate) string {
+	if strings.HasSuffix(strings.ToLower(bin.BinName), ".exe") && !strings.HasSuffix(strings.ToLower(pkg), ".exe") {
+		return pkg + ".exe"
+	}
+	return pkg
 }
 
 // selectAndNameFonts runs a fresh font selection + naming pass, shared by add and
@@ -653,8 +670,9 @@ func assetNames(chosens []provider.Asset) []string {
 }
 
 // buildBatchItems constructs version-check batch items for non-fixed extracts,
-// resolving each package's source from sources and parsing any pin constraint.
-func buildBatchItems(extracts map[string]config.PackageEntry, sources map[string]string) []provider.BatchItem {
+// resolving each package's source from sources and parsing any pin constraint,
+// with the registry's tag template and pointer for it as it has them now.
+func buildBatchItems(extracts map[string]config.PackageEntry, sources map[string]string, reg config.Registry) []provider.BatchItem {
 	items := make([]provider.BatchItem, 0, len(extracts))
 	for key, pkg := range extracts {
 		if pkg.Pin == "fixed" {
@@ -673,9 +691,16 @@ func buildBatchItems(extracts map[string]config.PackageEntry, sources map[string
 			Key:    key,
 			Source: sources[pkgName],
 			Pin:    c,
+			Spec:   reg.SpecFor(pkgName, sources[pkgName]),
 		})
 	}
 	return items
+}
+
+// pkgBaseName is the package a manifest key is of: "fzf" for "fzf@14".
+func pkgBaseName(key string) string {
+	name, _, _ := config.ParseVersionSuffix(key)
+	return name
 }
 
 // canonicalKey turns a typed "name" or "name@pin" into the manifest's own
@@ -751,4 +776,70 @@ func printNameList(names []string) bool {
 		return true
 	}
 	return false
+}
+
+// assetVersion is the version the release's assets are named by: the tag they
+// hang off, which is not the release's own after a pointer hop
+func assetVersion(rel provider.Release) string { return config.NormalizeVersion(rel.DownloadTag()) }
+
+// resolvePriorAsset is the one asset a stored name asks of the release's assets
+// at version
+func resolvePriorAsset(assets []provider.Asset, name, version string) (provider.Asset, bool) {
+	if !asset.HasPlaceholder(name) {
+		return asset.ResolveByHint(assets, name, version)
+	}
+	var found []provider.Asset
+	for _, a := range assets {
+		if asset.MatchTemplate(name, version, a.Name) {
+			found = append(found, a)
+		}
+	}
+	if len(found) != 1 {
+		return provider.Asset{}, false
+	}
+	return found[0], true
+}
+
+// templatizeBins is bin, shim name to bin key, with each key as the template the
+// manifest keeps (see asset.Templatize)
+func templatizeBins(bin map[string]string, version, pkgName string) map[string]string {
+	if bin == nil {
+		return nil
+	}
+	out := make(map[string]string, len(bin))
+	for shim, key := range bin {
+		out[shim] = asset.Templatize(key, version, pkgName)
+	}
+	return out
+}
+
+// expandBinKeys are the package's bin keys and declined bin keys as they are
+// in a release at version, whose executables are found: a stored key is a
+// template, which is the one of found it names. A key with no placeholders, or
+// whose template names none or several of found, stays as it is, which leaves
+// the package's bins a different set from found.
+func expandBinKeys(pkg config.PackageEntry, found []string, version string) (bin map[string]string, declined []string) {
+	expand := func(key string) string {
+		if !asset.HasPlaceholder(key) {
+			return key
+		}
+		var hits []string
+		for _, f := range found {
+			if asset.MatchTemplate(key, version, f) {
+				hits = append(hits, f)
+			}
+		}
+		if len(hits) != 1 {
+			return key
+		}
+		return hits[0]
+	}
+	bin = make(map[string]string, len(pkg.Bin))
+	for shim, key := range pkg.Bin {
+		bin[shim] = expand(key)
+	}
+	for _, key := range pkg.BinDeclined {
+		declined = append(declined, expand(key))
+	}
+	return bin, declined
 }

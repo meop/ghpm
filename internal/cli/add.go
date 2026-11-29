@@ -68,6 +68,8 @@ type shimPlan struct {
 	pin          string
 	version      string
 	tag          string
+	// assetVersion is the version the assets and what is in them are named by
+	assetVersion string
 }
 
 type jobWithRelease struct {
@@ -180,8 +182,8 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		}
 		// A first-time add always confirms the asset, even an unambiguous top
 		// score — that's exactly when a wrong auto-pick is most consequential
-		// and least likely to be noticed.
-		if ac.Chosen.Name != "" {
+		// and least likely to be noticed — unless nobody is there to ask.
+		if ac.Chosen.Name != "" && !asset.Unattended() {
 			ac.Compatible = []provider.Asset{ac.Chosen}
 			ac.Chosen = provider.Asset{}
 		}
@@ -362,6 +364,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			pin:          r.job.pin(),
 			version:      config.NormalizeVersion(r.release.TagName),
 			tag:          r.release.TagName,
+			assetVersion: assetVersion(r.release),
 		})
 	}
 
@@ -448,10 +451,10 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			Pin:          p.pin,
 			Version:      p.version,
 			Tag:          p.tag,
-			Assets:       p.assets,
-			Bin:          installedBin,
+			Assets:       asset.TemplatizeAll(p.assets, p.assetVersion, p.jobName),
+			Bin:          templatizeBins(installedBin, p.assetVersion, p.jobName),
 			Font:         installedFont,
-			BinDeclined:  p.binDeclined,
+			BinDeclined:  asset.TemplatizeAll(p.binDeclined, p.assetVersion, p.jobName),
 			FontDeclined: p.fontDeclined,
 		}
 		prune(cfg, p.jobName, keyDir)

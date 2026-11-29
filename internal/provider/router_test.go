@@ -17,7 +17,7 @@ import (
 // overrides what it asks.
 type stubProvider struct{}
 
-func (stubProvider) GetLatestRelease(context.Context, string) (provider.Release, error) {
+func (stubProvider) GetLatestRelease(context.Context, string, provider.Spec) (provider.Release, error) {
 	return provider.Release{}, fmt.Errorf("unexpected")
 }
 
@@ -25,12 +25,8 @@ func (stubProvider) GetReleaseByTag(context.Context, string, string) (provider.R
 	return provider.Release{}, fmt.Errorf("unexpected")
 }
 
-func (stubProvider) FindLatestMatching(context.Context, string, config.Constraint) (provider.Release, error) {
+func (stubProvider) FindLatestMatching(context.Context, string, config.Constraint, provider.Spec) (provider.Release, error) {
 	return provider.Release{}, fmt.Errorf("unexpected")
-}
-
-func (stubProvider) ListReleases(context.Context, string) ([]provider.Release, error) {
-	return nil, fmt.Errorf("unexpected")
 }
 
 func (stubProvider) DownloadAsset(context.Context, string, string, string, string) error {
@@ -62,7 +58,7 @@ type named struct {
 	seen []string
 }
 
-func (n *named) GetLatestRelease(_ context.Context, source string) (provider.Release, error) {
+func (n *named) GetLatestRelease(_ context.Context, source string, _ provider.Spec) (provider.Release, error) {
 	n.mu.Lock()
 	n.seen = append(n.seen, source)
 	n.mu.Unlock()
@@ -103,15 +99,15 @@ func TestRouter_SendsASourceToTheProviderItsHostSpeaks(t *testing.T) {
 		"known.example.org/a/b":    "gitlab",
 		"git.example.org/team/foo": "gitlab",
 	} {
-		rel, err := router.GetLatestRelease(context.Background(), source)
+		rel, err := router.GetLatestRelease(context.Background(), source, provider.Spec{})
 		if err != nil || rel.TagName != want {
 			t.Errorf("%s went to %q, %v; want %s", source, rel.TagName, err, want)
 		}
 	}
-	if _, err := router.GetLatestRelease(context.Background(), "nowhere.example.org/a/b"); err == nil {
+	if _, err := router.GetLatestRelease(context.Background(), "nowhere.example.org/a/b", provider.Spec{}); err == nil {
 		t.Error("a host nobody answers for must not be sent anywhere")
 	}
-	if _, err := router.GetLatestRelease(context.Background(), "not a source"); err == nil {
+	if _, err := router.GetLatestRelease(context.Background(), "not a source", provider.Spec{}); err == nil {
 		t.Error("a malformed source is an error")
 	}
 }

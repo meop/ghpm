@@ -44,16 +44,12 @@ func (r *Router) ForHost(ctx context.Context, host, path string) (Provider, erro
 	return p, nil
 }
 
-func (r *Router) GetLatestRelease(ctx context.Context, source string) (Release, error) {
+func (r *Router) GetLatestRelease(ctx context.Context, source string, spec Spec) (Release, error) {
 	p, err := r.For(ctx, source)
 	if err != nil {
 		return Release{}, err
 	}
-	rel, err := p.GetLatestRelease(ctx, source)
-	if err != nil {
-		return Release{}, err
-	}
-	return ResolvePointer(ctx, p, source, rel)
+	return p.GetLatestRelease(ctx, source, spec)
 }
 
 func (r *Router) GetReleaseByTag(ctx context.Context, source, tag string) (Release, error) {
@@ -61,31 +57,15 @@ func (r *Router) GetReleaseByTag(ctx context.Context, source, tag string) (Relea
 	if err != nil {
 		return Release{}, err
 	}
-	rel, err := p.GetReleaseByTag(ctx, source, tag)
-	if err != nil {
-		return Release{}, err
-	}
-	return ResolvePointer(ctx, p, source, rel)
+	return p.GetReleaseByTag(ctx, source, tag)
 }
 
-func (r *Router) FindLatestMatching(ctx context.Context, source string, c config.Constraint) (Release, error) {
+func (r *Router) FindLatestMatching(ctx context.Context, source string, c config.Constraint, spec Spec) (Release, error) {
 	p, err := r.For(ctx, source)
 	if err != nil {
 		return Release{}, err
 	}
-	rel, err := p.FindLatestMatching(ctx, source, c)
-	if err != nil {
-		return Release{}, err
-	}
-	return ResolvePointer(ctx, p, source, rel)
-}
-
-func (r *Router) ListReleases(ctx context.Context, source string) ([]Release, error) {
-	p, err := r.For(ctx, source)
-	if err != nil {
-		return nil, err
-	}
-	return p.ListReleases(ctx, source)
+	return p.FindLatestMatching(ctx, source, c, spec)
 }
 
 func (r *Router) DownloadAsset(ctx context.Context, source, tag, pattern, dest string) error {

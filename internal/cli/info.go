@@ -14,7 +14,7 @@ func newInfoCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "info <name> [name...]",
 		Aliases: []string{"i", "show"},
-		Short:   "Show releases and available assets for packages",
+		Short:   "Show the release and available assets of packages",
 		Args:    cobra.MinimumNArgs(1),
 		RunE:    runInfo,
 	}
@@ -28,13 +28,12 @@ type infoJob struct {
 	pick   pickedSource
 }
 
-// infoFetch is the network-phase result for one job.
+// infoFetch is the network-phase result for one job: the release it asked for,
+// the latest when no version was named.
 type infoFetch struct {
-	singleRel provider.Release
-	hasSingle bool
-	releases  []provider.Release
-	latestRel provider.Release
-	hasLatest bool
+	rel provider.Release
+	// tag is the registry's tag template for the package, "" for the default
+	tag string
 }
 
 // infoOutcome accumulates everything needed to print one arg's block, whether
@@ -82,25 +81,11 @@ func runInfo(cmd *cobra.Command, args []string) error {
 		tasks[i] = parallel.Task[infoFetch]{
 			Name: outcomes[job.idx].pkgName,
 			Run: func() (infoFetch, error) {
-				if job.ver != "" {
-					rel, err := releaseOf(ctx, client, job.pick, job.ver)
-					if err != nil {
-						return infoFetch{}, err
-					}
-					return infoFetch{singleRel: rel, hasSingle: true}, nil
-				}
-				releases, err := client.ListReleases(ctx, job.source)
+				rel, err := releaseOf(ctx, client, job.pick, job.ver)
 				if err != nil {
 					return infoFetch{}, err
 				}
-				fetch := infoFetch{releases: releases}
-				if len(releases) > 0 {
-					if rel, err := client.GetLatestRelease(ctx, job.source); err == nil {
-						fetch.latestRel = rel
-						fetch.hasLatest = true
-					}
-				}
-				return fetch, nil
+				return infoFetch{rel: rel, tag: string(job.pick.spec.Tag)}, nil
 			},
 		}
 	}
@@ -134,19 +119,7 @@ func runInfo(cmd *cobra.Command, args []string) error {
 			continue
 		}
 
-		if o.fetch.hasSingle {
-			printReleaseInfo(o.fetch.singleRel)
-			continue
-		}
-		limit := min(len(o.fetch.releases), 10)
-		print("  recent releases (%d shown):", limit)
-		for _, r := range o.fetch.releases[:limit] {
-			print("    %s", config.NormalizeVersion(r.TagName))
-		}
-		if o.fetch.hasLatest {
-			sep()
-			printReleaseInfo(o.fetch.latestRel)
-		}
+		printReleaseInfo(o.fetch.rel, o.fetch.tag)
 	}
 	if hadErrors {
 		return errSilent
@@ -154,8 +127,11 @@ func runInfo(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func printReleaseInfo(rel provider.Release) {
+func printReleaseInfo(rel provider.Release, tagTemplate string) {
 	print("  tag: %s", config.NormalizeVersion(rel.TagName))
+	if tagTemplate != "" {
+		print("  tag template: %s", tagTemplate)
+	}
 	print("  assets:")
 	for _, a := range rel.Assets {
 		print("    %-60s %d bytes", a.Name, a.Size)

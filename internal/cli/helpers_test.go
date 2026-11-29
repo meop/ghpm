@@ -17,6 +17,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/meop/gitbin/internal/asset"
 	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/fakegh"
 	"github.com/meop/gitbin/internal/fakegitlab"
@@ -524,5 +525,45 @@ func writeTarGzFiles(t *testing.T, path string, files map[string]string) {
 		if err := c.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// an asset's only executable is the package's, whatever the file is called
+func TestSelectAndNameBins_TheOnlyExecutableIsNamedForThePackage(t *testing.T) {
+	for _, c := range []struct{ pkg, file string }{
+		{"jq", "jq-linux-amd64"},
+		{"yq", "yq_linux_amd64"},
+		{"codex", "codex-x86_64-unknown-linux-musl"},
+		{"rg", "ripgrep"},
+	} {
+		bin, declined, skip, err := selectAndNameBins([]asset.BinCandidate{{BinName: c.file}}, c.pkg, c.pkg, false, map[string]string{})
+		if err != nil || skip || len(declined) != 0 || len(bin) != 1 || bin[c.pkg] != c.file {
+			t.Errorf("%s: %v %v %v %v", c.file, bin, declined, skip, err)
+		}
+	}
+	bin, _, _, err := selectAndNameBins([]asset.BinCandidate{{BinName: "jq-windows-amd64.exe"}}, "jq", "jq", false, nil)
+	if err != nil || bin["jq.exe"] != "jq-windows-amd64.exe" {
+		t.Errorf("the .exe it has: %v, %v", bin, err)
+	}
+	bin, _, _, err = selectAndNameBins([]asset.BinCandidate{{BinName: "jq-linux-amd64"}}, "jq@1.7", "jq@1.7", true, map[string]string{})
+	if err != nil || bin["jq@1.7"] != "jq-linux-amd64" {
+		t.Errorf("a pinned install's shim is the package's with its pin: %v, %v", bin, err)
+	}
+}
+
+// the shim name of several executables is still each one's own, and with nobody to ask a name taken is an error
+func TestSelectAndNameBins_SeveralKeepTheirNames(t *testing.T) {
+	ui.SetNonInteractive(true)
+	t.Cleanup(func() { ui.SetNonInteractive(false) })
+	bins := []asset.BinCandidate{{BinName: "uv"}, {BinName: "uvx"}}
+	bin, _, _, err := selectAndNameBins(bins, "uv", "uv", false, map[string]string{})
+	if err != nil || bin["uv"] != "uv" || bin["uvx"] != "uvx" {
+		t.Errorf("%v, %v", bin, err)
+	}
+	if _, _, _, err := selectAndNameBins(bins, "uv", "uv", false, map[string]string{"uvx": "other"}); err == nil {
+		t.Error("uvx is another package's, and nobody can say what to call this one")
+	}
+	if _, _, _, err := selectAndNameBins([]asset.BinCandidate{{BinName: "jq-linux-amd64"}}, "jq", "jq", false, map[string]string{"jq": "other"}); err == nil {
+		t.Error("the package's name is another's")
 	}
 }

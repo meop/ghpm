@@ -120,6 +120,7 @@ func TestAddFromGitHub_DigestMismatchFails(t *testing.T) {
 func TestAddFromGitLab_PointerRelease(t *testing.T) {
 	e := installEnv(t)
 	gl := fakeGL(t)
+	writeRegistryTOML(t, "[pkg.tool]\nsource = \"gitlab.com/grp/tool\"\npointer = \"nightly-tag.txt\"\n")
 	file, body := toolArchive(t, "tool")
 	gl.AddRelease("grp/tool", fakegitlab.Release{Tag: "b1234", Assets: []fakegitlab.Asset{{Name: file, Body: body}}})
 	gl.AddRelease("grp/tool", fakegitlab.Release{Tag: "v0.2.0", Assets: []fakegitlab.Asset{{Name: "nightly-tag.txt", Body: []byte("b1234\n")}}})
@@ -161,5 +162,38 @@ func TestChooseSource_GitHubAndGitLabAreANumberedPick(t *testing.T) {
 	fakeGL(t).AddRelease("only/gl", fakegitlab.Release{Tag: "v1.0.0"})
 	if p, err := chooseSource(context.Background(), ci, "only/gl", ""); err != nil || p.source != "gitlab.com/only/gl" {
 		t.Errorf("%+v, %v", p, err)
+	}
+}
+
+// a floating add asks each provider for its latest release alone, never for the list; a pin lists
+func TestAdd_FloatingUsesTheLatestEndpoint(t *testing.T) {
+	e := installEnv(t)
+	gl := fakeGL(t)
+	isList := func(c string) bool { return strings.HasSuffix(c, "/releases") || strings.Contains(c, "/releases?") }
+	lists := func(calls []string) int {
+		n := 0
+		for _, c := range calls {
+			if isList(c) {
+				n++
+			}
+		}
+		return n
+	}
+	for _, name := range []string{"ghtool", "gltool"} {
+		file, body := toolArchive(t, name)
+		assets := []fakegh.Asset{{Name: file, Body: body, Digest: "sha256:" + sumOf(body)}}
+		e.gh.AddRelease("org/"+name, fakegh.Release{Tag: "v1.0.0", Assets: assets})
+		e.gh.AddRelease("org/"+name, fakegh.Release{Tag: "v2.0.0", Assets: assets})
+		gl.AddRelease("org/"+name, fakegitlab.Release{Tag: "v1.0.0", Assets: []fakegitlab.Asset{{Name: file, Body: body}}})
+		gl.AddRelease("org/"+name, fakegitlab.Release{Tag: "v2.0.0", Assets: []fakegitlab.Asset{{Name: file, Body: body}}})
+	}
+	if err := runAdd(cmdWithContext(), []string{"github.com/org/ghtool"}); err != nil || !installed(t, "ghtool") {
+		t.Fatalf("%v\n%s", err, e.out)
+	}
+	if err := runAdd(cmdWithContext(), []string{"gitlab.com/org/gltool"}); err != nil || !installed(t, "gltool") {
+		t.Fatalf("%v\n%s", err, e.out)
+	}
+	if n := lists(e.gh.Calls()) + lists(gl.Calls()); n != 0 {
+		t.Errorf("a floating add listed releases: %v %v", e.gh.Calls(), gl.Calls())
 	}
 }

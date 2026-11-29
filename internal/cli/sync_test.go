@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -363,3 +364,52 @@ func TestAllTargets_AFixedPinHoldsBackASyncNotARenew(t *testing.T) {
 		t.Errorf("renew targets = %v, want every package", slices.Sorted(maps.Keys(renew)))
 	}
 }
+
+// a stored asset name is a template, found in the new release by its version and this host
+func TestResolvePriorAssets_TemplatesNameTheNewReleasesAsset(t *testing.T) {
+	file := func(ver string) string {
+		f, _ := rawTool("tool", ver)
+		return f
+	}
+	assets := []provider.Asset{{Name: file("2.0.0")}, {Name: "tool-2.0.0.tar.gz"}, {Name: "tool-2.0.0-plan9-mips.tar.gz"}}
+	tmpl := "tool-{version}-{os}-{arch}"
+	if runtime.GOOS == "windows" {
+		tmpl += ".exe"
+	}
+	got, clean := resolvePriorAssets(assets, []string{tmpl}, "2.0.0")
+	if !clean || len(got) != 1 || got[0].Name != file("2.0.0") {
+		t.Errorf("%v, %v", names(got), clean)
+	}
+	if _, clean := resolvePriorAssets(assets, []string{tmpl}, "3.0.0"); clean {
+		t.Error("an asset of another version is not it")
+	}
+	if _, clean := resolvePriorAssets(assets, []string{tmpl, tmpl}, "2.0.0"); clean {
+		t.Error("two stored assets collapsing onto one are not clean")
+	}
+	if _, clean := resolvePriorAssets(assets, []string{"tool-{version}.zip"}, "2.0.0"); clean {
+		t.Error("a template no asset fits is not clean")
+	}
+	// a name with no placeholders is an older manifest's, found as it always was
+	if got, clean := resolvePriorAssets([]provider.Asset{{Name: "foo-2.0-linux.tar.gz"}}, []string{"foo-1.0-linux.tar.gz"}, "2.0"); !clean || got[0].Name != "foo-2.0-linux.tar.gz" {
+		t.Errorf("%v, %v", names(got), clean)
+	}
+}
+
+func TestExpandBinKeys(t *testing.T) {
+	f, _ := rawTool("tool", "2.0.0")
+	pkg := config.PackageEntry{
+		Bin:         map[string]string{"tool": "tool-{version}-{os}-{arch}" + exeSuffix(), "tool2": "plain/tool2"},
+		BinDeclined: []string{"tool-{version}/bin/other", "gone-{version}"},
+	}
+	found := []string{f, "plain/tool2", "tool-2.0.0/bin/other"}
+	bin, declined := expandBinKeys(pkg, found, "2.0.0")
+	if bin["tool"] != f || bin["tool2"] != "plain/tool2" {
+		t.Errorf("%v", bin)
+	}
+	if declined[0] != "tool-2.0.0/bin/other" || declined[1] != "gone-{version}" {
+		t.Errorf("a template no executable fits stays, and so leaves the set changed: %v", declined)
+	}
+}
+
+// exeSuffix is what an executable's file name ends in on this system
+func exeSuffix() string { return strings.TrimPrefix(exeName("x"), "x") }

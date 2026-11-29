@@ -4,7 +4,6 @@ package gh
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/ghapi"
-	"github.com/meop/gitbin/internal/httpc"
 	"github.com/meop/gitbin/internal/provider"
 )
 
@@ -35,20 +33,16 @@ type GitHub struct{}
 
 func New() *GitHub { return &GitHub{} }
 
-func (*GitHub) GetLatestRelease(ctx context.Context, source string) (Release, error) {
-	return GetLatestRelease(ctx, source)
+func (*GitHub) GetLatestRelease(ctx context.Context, source string, spec provider.Spec) (Release, error) {
+	return GetLatestRelease(ctx, source, spec)
 }
 
 func (*GitHub) GetReleaseByTag(ctx context.Context, source, tag string) (Release, error) {
 	return GetReleaseByTag(ctx, source, tag)
 }
 
-func (*GitHub) FindLatestMatching(ctx context.Context, source string, c config.Constraint) (Release, error) {
-	return FindLatestMatching(ctx, source, c)
-}
-
-func (*GitHub) ListReleases(ctx context.Context, source string) ([]Release, error) {
-	return ListReleases(ctx, source)
+func (*GitHub) FindLatestMatching(ctx context.Context, source string, c config.Constraint, spec provider.Spec) (Release, error) {
+	return FindLatestMatching(ctx, source, c, spec)
 }
 
 func (*GitHub) DownloadAsset(ctx context.Context, source, tag, pattern, dest string) error {
@@ -106,54 +100,12 @@ func sanitizeRelease(rel Release) (Release, error) {
 	return rel, nil
 }
 
-func ListReleases(ctx context.Context, source string) ([]Release, error) {
-	r, err := parseSource(source)
-	if err != nil {
-		return nil, err
-	}
-	return listReleases(ctx, r, 200)
-}
-
-// listReleases lists up to limit releases, newest first. GitHub can time out
-// building a page of a project whose releases are large (openai/codex), so a
-// server error starts over with pages half the size, down to minPerPage.
-func listReleases(ctx context.Context, r repoRef, limit int) ([]Release, error) {
-	for size := perPage; ; size /= 2 {
-		releases, err := listReleasesBy(ctx, r, limit, size)
-		if err == nil || !errors.Is(err, httpc.ErrServer) || size/2 < minPerPage {
-			return releases, err
-		}
-	}
-}
-
-func listReleasesBy(ctx context.Context, r repoRef, limit, perPage int) ([]Release, error) {
-	var releases []Release
-	for page := 1; len(releases) < limit; page++ {
-		var got []restRelease
-		if err := r.getJSON(ctx, fmt.Sprintf("releases?per_page=%d&page=%d", perPage, page), &got); err != nil {
-			return nil, err
-		}
-		for _, rel := range got {
-			if rel.Draft {
-				continue
-			}
-			releases = append(releases, Release{TagName: rel.TagName, IsPrerelease: rel.Prerelease})
-		}
-		if len(got) < perPage {
-			break
-		}
-	}
-	if len(releases) > limit {
-		releases = releases[:limit]
-	}
-	return releases, nil
-}
-
-// perPage is the most releases GitHub lists in one page
+// perPage is the most refs GitHub lists in one page
 const perPage = 100
 
-// minPerPage is the smallest page listReleases falls back to
-const minPerPage = 25
+// maxTagPages is how many pages of a tag query are read, which is as many tags as
+// one prefix is expected to have
+const maxTagPages = 10
 
 // restRelease is a release as GitHub's REST API spells it
 type restRelease struct {
@@ -182,68 +134,81 @@ func fetchRelease(ctx context.Context, r repoRef, which string) (Release, error)
 	return sanitizeRelease(rel)
 }
 
-func GetLatestRelease(ctx context.Context, source string) (Release, error) {
+// escapeRef is a tag, or the start of one, as GitHub takes it in a path: a tag
+// may have slashes ("@biomejs/biome@2.0.4"), which stay what they are
+func escapeRef(ref string) string {
+	segs := strings.Split(ref, "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	return strings.Join(segs, "/")
+}
+
+// finder is a repo as provider.Latest and provider.Matching ask it
+type finder struct{ r repoRef }
+
+func (f finder) Latest(ctx context.Context) (Release, error) { return fetchRelease(ctx, f.r, "latest") }
+
+func (f finder) Release(ctx context.Context, tag string) (Release, error) {
+	return viewRelease(ctx, f.r, tag)
+}
+
+func (f finder) Tags(ctx context.Context, prefix string) ([]string, error) {
+	return matchingTags(ctx, f.r, prefix)
+}
+
+// matchingTags are the names of the repo's tags that start with prefix, by
+// GitHub's matching-refs
+func matchingTags(ctx context.Context, r repoRef, prefix string) ([]string, error) {
+	base := "git/matching-refs/tags"
+	if prefix != "" {
+		base += "/" + escapeRef(prefix)
+	}
+	var tags []string
+	for page := 1; page <= maxTagPages; page++ {
+		var got []struct {
+			Ref string `json:"ref"`
+		}
+		if err := r.getJSON(ctx, fmt.Sprintf("%s?per_page=%d&page=%d", base, perPage, page), &got); err != nil {
+			return nil, err
+		}
+		for _, g := range got {
+			tags = append(tags, strings.TrimPrefix(g.Ref, "refs/tags/"))
+		}
+		if len(got) < perPage {
+			break
+		}
+	}
+	return tags, nil
+}
+
+// GetLatestRelease is the repo's latest release when its tag is one of the spec's template,
+// and otherwise the newest of the template's tags that has a release.
+func GetLatestRelease(ctx context.Context, source string, spec provider.Spec) (Release, error) {
 	r, err := parseSource(source)
 	if err != nil {
 		return Release{}, err
 	}
-	rel, err := fetchRelease(ctx, r, "latest")
-	if err != nil {
-		return Release{}, err
-	}
-	rel, err = selectLatestRelease(ctx, r, rel)
-	if err != nil {
-		return Release{}, err
-	}
-	return rel, nil
+	return provider.Latest(ctx, source, spec, finder{r})
 }
 
-// GetReleaseByTag fetches the release a tag or a version names. A real tag, as sync passes the latest it found, is
-// used as given. Otherwise the release is the one whose tag is that version under any prefix a repo tags by ("v1.2",
-// "rust-v1.2", "bun-v1.2", "b1234"); where two tags carry the version, as two products of one repo can, the one
-// with the prefix of the repo's latest stable release
+// GetReleaseByTag fetches the release of a tag, as given
 func GetReleaseByTag(ctx context.Context, source, tag string) (Release, error) {
 	r, err := parseSource(source)
 	if err != nil {
 		return Release{}, err
 	}
-	rel, err := viewRelease(ctx, r, tag)
-	if err == nil {
-		return rel, nil
-	}
-	releases, listErr := listReleases(ctx, r, releaseLookupLimit)
-	if listErr != nil {
-		return Release{}, listErr
-	}
-	match, ok := provider.TagForVersion(releases, tag)
-	if !ok {
-		return Release{}, err
-	}
-	return viewRelease(ctx, r, match)
+	return viewRelease(ctx, r, tag)
 }
 
-// releaseLookupLimit is how far back a version is looked for: a repo cutting prereleases daily still reaches years
-const releaseLookupLimit = 1000
-
-func FindLatestMatching(ctx context.Context, source string, c config.Constraint) (Release, error) {
+// FindLatestMatching fetches the newest stable release in c's line, among the
+// spec's template's tags
+func FindLatestMatching(ctx context.Context, source string, c config.Constraint, spec provider.Spec) (Release, error) {
 	r, err := parseSource(source)
 	if err != nil {
 		return Release{}, err
 	}
-	bestTag, err := latestMatchingTag(ctx, r, c)
-	if err != nil {
-		return Release{}, err
-	}
-	return viewRelease(ctx, r, bestTag)
-}
-
-// latestMatchingTag is the tag of the newest stable release c matches
-func latestMatchingTag(ctx context.Context, r repoRef, c config.Constraint) (string, error) {
-	releases, err := listReleases(ctx, r, 200)
-	if err != nil {
-		return "", err
-	}
-	return provider.BestMatching(releases, c)
+	return provider.Matching(ctx, source, spec, c, finder{r})
 }
 
 // DownloadAsset writes every asset of tag's release whose name matches the
@@ -299,5 +264,5 @@ func downloadTo(ctx context.Context, host, apiPath, file string) error {
 
 // viewRelease fetches and sanitizes tag's release.
 func viewRelease(ctx context.Context, r repoRef, tag string) (Release, error) {
-	return fetchRelease(ctx, r, "tags/"+url.PathEscape(tag))
+	return fetchRelease(ctx, r, "tags/"+escapeRef(tag))
 }

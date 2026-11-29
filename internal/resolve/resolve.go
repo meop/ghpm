@@ -274,7 +274,7 @@ func (r *Resolver) lookup(ctx context.Context, host, p, ver string) HostResult {
 		res.Status = Absent
 		return res
 	}
-	rel, err := provider.ReleaseFor(ctx, r.Router, res.Source, ver)
+	rel, err := provider.ReleaseFor(ctx, r.Router, res.Source, ver, r.Registry.SpecFor("", res.Source))
 	switch {
 	case err == nil:
 		res.Status, res.Release = Found, rel

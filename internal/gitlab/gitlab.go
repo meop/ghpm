@@ -45,14 +45,11 @@ type GitLab struct{}
 func New() *GitLab { return &GitLab{} }
 
 const (
-	// pageSize is the most releases GitLab lists in one page
+	// pageSize is the most tags GitLab lists in one page
 	pageSize = 100
-	// latestWindow is how far down the list the latest stable release is looked for
-	latestWindow = 100
-	// pinWindow is how far a pin or a bare version is looked for
-	pinWindow = 200
-	// versionWindow is how far back an exact version is looked for under any tag prefix
-	versionWindow = 1000
+	// maxTagPages is how many pages of a tag query are read, which is as many tags as
+	// one prefix is expected to have
+	maxTagPages = 10
 	// workers bounds the update checks made at once
 	workers = 5
 	// maxChecksumFile is the biggest checksum list read
@@ -194,85 +191,82 @@ func nameFromURL(u string) string {
 	return path.Base(pu.Path)
 }
 
-// list is up to limit of p's releases, newest first, an upcoming one included.
-func (s *session) list(ctx context.Context, p string, limit int) ([]*gl.Release, error) {
-	var all []*gl.Release
-	for page := int64(1); len(all) < limit; page++ {
-		got, resp, err := s.api.Releases.ListReleases(p, &gl.ListReleasesOptions{PerPage: min(pageSize, int64(limit)), Page: page}, gl.WithContext(ctx))
+// finder is a project as provider.Latest and provider.Matching ask it. An
+// upcoming release, which is dated in the future, is no release to install, so it
+// is a prerelease to them.
+type finder struct {
+	s *session
+	p string
+}
+
+// Latest is the permalink's release, in one request: GitLab answers it with a
+// redirect to the release, which is followed
+func (f finder) Latest(ctx context.Context) (provider.Release, error) {
+	r, _, err := f.s.api.Releases.GetLatestRelease(f.p, gl.WithContext(ctx))
+	if err != nil {
+		return provider.Release{}, f.s.fail(err)
+	}
+	return installable(r), nil
+}
+
+func (f finder) Release(ctx context.Context, tag string) (provider.Release, error) {
+	r, _, err := f.s.api.Releases.GetRelease(f.p, tag, gl.WithContext(ctx))
+	if err != nil {
+		return provider.Release{}, f.s.fail(err)
+	}
+	return installable(r), nil
+}
+
+// Tags are the project's tags that start with prefix, by the tag list's search, which
+// takes ^ for the start
+func (f finder) Tags(ctx context.Context, prefix string) ([]string, error) {
+	var tags []string
+	for page := int64(1); page <= maxTagPages; page++ {
+		got, resp, err := f.s.api.Tags.ListTags(f.p, &gl.ListTagsOptions{
+			Page:    page,
+			PerPage: pageSize,
+			Search:  new("^" + prefix),
+		}, gl.WithContext(ctx))
 		if err != nil {
-			return nil, s.fail(err)
+			return nil, f.s.fail(err)
 		}
-		all = append(all, got...)
+		for _, t := range got {
+			tags = append(tags, t.Name)
+		}
 		if resp.NextPage == 0 || len(got) == 0 {
 			break
 		}
 	}
-	if len(all) > limit {
-		all = all[:limit]
-	}
-	return all, nil
+	return tags, nil
 }
 
-// releases are list's, as shared releases and without the upcoming ones: a
-// release dated in the future is not one to install.
-func releases(list []*gl.Release) []provider.Release {
-	var out []provider.Release
-	for _, r := range list {
-		if !r.UpcomingRelease {
-			out = append(out, release(r))
-		}
+// installable is r as a release a lookup may take: an upcoming one is a prerelease
+func installable(r *gl.Release) provider.Release {
+	rel := release(r)
+	if r.UpcomingRelease {
+		rel.IsPrerelease = true
 	}
-	return out
+	return rel
 }
 
-// latestStable is the newest release that is not upcoming and whose tag does not
-// name a prerelease.
-func latestStable(list []*gl.Release) (provider.Release, bool) {
-	for _, r := range list {
-		if rel := release(r); !r.UpcomingRelease && !rel.IsPrerelease {
-			return rel, true
-		}
-	}
-	return provider.Release{}, false
-}
-
-func (*GitLab) GetLatestRelease(ctx context.Context, source string) (provider.Release, error) {
+// GetLatestRelease is the project's latest release when its tag is one of the
+// spec's template, and otherwise the newest of the template's tags that has a
+// release.
+func (*GitLab) GetLatestRelease(ctx context.Context, source string, spec provider.Spec) (provider.Release, error) {
 	s, p, err := parse(source)
 	if err != nil {
 		return provider.Release{}, err
 	}
-	list, err := s.list(ctx, p, latestWindow)
-	if err != nil {
-		return provider.Release{}, err
-	}
-	rel, ok := latestStable(list)
-	if !ok {
-		return provider.Release{}, fmt.Errorf("%s: %w", source, provider.ErrNoMatch)
-	}
-	return rel, nil
+	return provider.Latest(ctx, source, spec, finder{s, p})
 }
 
-// GetReleaseByTag fetches the release a tag or a version names, as GitHub's
-// does: a real tag as given, otherwise the release whose tag is that version
-// under any prefix.
+// GetReleaseByTag fetches the release of a tag, as given
 func (*GitLab) GetReleaseByTag(ctx context.Context, source, tag string) (provider.Release, error) {
 	s, p, err := parse(source)
 	if err != nil {
 		return provider.Release{}, err
 	}
-	rel, err := s.byTag(ctx, p, tag)
-	if err == nil {
-		return rel, nil
-	}
-	list, listErr := s.list(ctx, p, versionWindow)
-	if listErr != nil {
-		return provider.Release{}, listErr
-	}
-	match, ok := provider.TagForVersion(releases(list), tag)
-	if !ok {
-		return provider.Release{}, err
-	}
-	return s.byTag(ctx, p, match)
+	return s.byTag(ctx, p, tag)
 }
 
 func (s *session) byTag(ctx context.Context, p, tag string) (provider.Release, error) {
@@ -283,42 +277,14 @@ func (s *session) byTag(ctx context.Context, p, tag string) (provider.Release, e
 	return release(r), nil
 }
 
-func (*GitLab) FindLatestMatching(ctx context.Context, source string, c config.Constraint) (provider.Release, error) {
+// FindLatestMatching fetches the newest stable release in c's line, among the
+// spec's template's tags
+func (*GitLab) FindLatestMatching(ctx context.Context, source string, c config.Constraint, spec provider.Spec) (provider.Release, error) {
 	s, p, err := parse(source)
 	if err != nil {
 		return provider.Release{}, err
 	}
-	list, err := s.list(ctx, p, pinWindow)
-	if err != nil {
-		return provider.Release{}, err
-	}
-	rels := releases(list)
-	tag, err := provider.BestMatching(rels, c)
-	if err != nil {
-		return provider.Release{}, err
-	}
-	for _, rel := range rels {
-		if rel.TagName == tag {
-			return rel, nil
-		}
-	}
-	return provider.Release{}, fmt.Errorf("%w matching %q", provider.ErrNoMatch, c.Raw)
-}
-
-func (*GitLab) ListReleases(ctx context.Context, source string) ([]provider.Release, error) {
-	s, p, err := parse(source)
-	if err != nil {
-		return nil, err
-	}
-	list, err := s.list(ctx, p, pinWindow)
-	if err != nil {
-		return nil, err
-	}
-	rels := releases(list)
-	for i := range rels {
-		rels[i].Assets = nil
-	}
-	return rels, nil
+	return provider.Matching(ctx, source, spec, c, finder{s, p})
 }
 
 // DownloadAsset writes every asset of tag's release whose name matches the
@@ -472,8 +438,9 @@ func (*GitLab) User(ctx context.Context, host, tok string) (string, error) {
 }
 
 // BatchLatestVersions finds each item's latest tag, a lookup of its own each,
-// run through a bounded pool: the newest stable release's, or for a pinned
-// install the newest tag its pin matches. Answers younger than cacheTTL are
+// run through a bounded pool: the latest release's when it is one of the item's
+// template, else the newest such tag; or for a pinned install the newest tag its
+// pin matches. Answers younger than cacheTTL are
 // used without asking.
 func (*GitLab) BatchLatestVersions(ctx context.Context, items []provider.BatchItem, cacheTTL string) []provider.BatchResult {
 	if ttl, err := time.ParseDuration(cacheTTL); err == nil && ttl > 0 {
@@ -497,18 +464,24 @@ func (*GitLab) BatchLatestVersions(ctx context.Context, items []provider.BatchIt
 }
 
 func latest(ctx context.Context, item provider.BatchItem) provider.BatchResult {
-	g := New()
-	var rel provider.Release
-	var err error
-	if item.Pin.Raw == "" {
-		rel, err = g.GetLatestRelease(ctx, item.Source)
-	} else {
-		rel, err = g.FindLatestMatching(ctx, item.Source, item.Pin)
-	}
+	s, p, err := parse(item.Source)
 	if err != nil {
 		return provider.BatchResult{Key: item.Key, Err: err}
 	}
-	return provider.BatchResult{Key: item.Key, LatestTag: rel.TagName}
+	f := finder{s, p}
+	if item.Pin.Raw == "" {
+		tag, err := provider.LatestTag(ctx, item.Source, item.Spec, f)
+		return provider.BatchResult{Key: item.Key, LatestTag: tag, Err: err}
+	}
+	tags, err := f.Tags(ctx, provider.LinePrefix(item.Spec, item.Pin))
+	if err != nil {
+		return provider.BatchResult{Key: item.Key, Err: err}
+	}
+	tag, ok := provider.NewestTag(tags, item.Spec, item.Pin)
+	if !ok {
+		return provider.BatchResult{Key: item.Key, Err: fmt.Errorf("%s: %w matching %q", item.Source, provider.ErrNoMatch, item.Pin.Raw)}
+	}
+	return provider.BatchResult{Key: item.Key, LatestTag: tag}
 }
 
 func decode(r io.Reader, out any) error { return json.NewDecoder(r).Decode(out) }
