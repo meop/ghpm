@@ -205,3 +205,38 @@ func TestHosts_RememberKeepsNoHostTheRegistryStates(t *testing.T) {
 		t.Errorf("the registry already states this host: %v", m.Hosts)
 	}
 }
+
+// TestHosts_ConflictedHostIsUnusable: a host the registry's files disagree on is
+// neither known nor ordered, not even when the manifest states it, is never
+// probed, and any use of it reports the conflict.
+func TestHosts_ConflictedHostIsUnusable(t *testing.T) {
+	p := fakegh.NewProbe()
+	installProbe(t, p)
+	conflict := errors.New("registry files disagree on the provider of host x.example.org")
+	m := manifest.New()
+	m.Hosts["x.example.org"] = manifest.Host{Provider: provider.GitLab}
+	h := &provider.Hosts{
+		Registry:  map[string]string{"ok.example.org": provider.GitLab},
+		Conflicts: map[string]error{"x.example.org": conflict, "github.com": conflict},
+		Manifest:  m,
+	}
+	if _, ok := h.Known("x.example.org"); ok {
+		t.Error("a conflicted host is known")
+	}
+	if got := h.Order(); !slices.Equal(got, []string{"github.com", "gitlab.com", "ok.example.org"}) {
+		t.Errorf("order %v", got)
+	}
+	if _, err := h.Provider(context.Background(), "x.example.org", "o/r"); !errors.Is(err, conflict) {
+		t.Errorf("err = %v, want the conflict", err)
+	}
+	if err := h.Conflict("x.example.org"); !errors.Is(err, conflict) {
+		t.Errorf("Conflict = %v", err)
+	}
+	// a built-in host is not the registry's to make unusable
+	if err := h.Conflict("github.com"); err != nil {
+		t.Errorf("Conflict(github.com) = %v", err)
+	}
+	if n := len(p.Calls()); n != 0 {
+		t.Errorf("a conflicted host is not probed: %v", p.Calls())
+	}
+}

@@ -45,7 +45,7 @@ ghpm add gitlab.example.org/team/sub/tool # a host ghpm does not know is probed 
 
 ghpm list                 # show installed packages
 ghpm list fzf rip         # show only packages a term starts a word of
-ghpm find fzf             # search cached repos by name, alias, source or description
+ghpm find fzf             # list registry packages by name, alias, source or description
 ghpm find regex           # ...when what you remember is what the tool does
 ghpm find junegunn/fzf    # which known hosts have that project, with what release, and which failed to answer
 ghpm info fzf             # show available releases and assets
@@ -68,7 +68,7 @@ ghpm tidy                 # remove unused cached assets, stale api answers and o
 ghpm tidy --all           # remove all cached assets
 
 ghpm upgrade              # upgrade ghpm itself
-ghpm pull                 # pull repo sources, and ghpm's own wedge, to their latest
+ghpm pull                 # pull registry sources, and ghpm's own wedge, to their latest
 ghpm auth login           # keep a GitHub token for ghpm (--with-token reads it from stdin)
 ghpm auth status          # which token ghpm uses, and whose it is
 ghpm auth logout          # remove the kept token
@@ -124,7 +124,7 @@ defaults:
 cache_ttl = "5m"
 no_color = false
 num_parallel = 5
-repo_sources = ["github.com/meop/ghpm-config"]
+registry_sources = ["github.com/meop/ghpm-config"]
 skip_hash_check = false
 
 [color]
@@ -136,39 +136,53 @@ pass = "green"
 warn = "yellow"
 ```
 
-| Field             | Default                           | Description                                                                            |
-| ----------------- | --------------------------------- | -------------------------------------------------------------------------------------- |
-| `cache_ttl`       | `"5m"`                            | How long cached version data stays fresh before re-fetching                            |
-| `color`           | see above                         | Output colors by message type                                                          |
-| `no_color`        | `false`                           | Disable colored output                                                                 |
-| `num_parallel`    | `5`                               | Max concurrent downloads                                                               |
-| `repo_sources`    | `["github.com/meop/ghpm-config"]` | Remote sources `ghpm pull` fetches `repo.toml` files from                              |
-| `skip_hash_check` | `false`                           | Permanently skip SHA256 hash verification (same as always passing `--skip-hash-check`) |
+| Field              | Default                           | Description                                                                            |
+| ------------------ | --------------------------------- | -------------------------------------------------------------------------------------- |
+| `cache_ttl`        | `"5m"`                            | How long cached version data stays fresh before re-fetching                            |
+| `color`            | see above                         | Output colors by message type                                                          |
+| `no_color`         | `false`                           | Disable colored output                                                                 |
+| `num_parallel`     | `5`                               | Max concurrent downloads                                                               |
+| `registry_sources` | `["github.com/meop/ghpm-config"]` | Remote sources `ghpm pull` fetches registry files from                                 |
+| `skip_hash_check`  | `false`                           | Permanently skip SHA256 hash verification (same as always passing `--skip-hash-check`) |
 
-### Repo map
+### Registry
 
-Package names like `fzf` are resolved to sources via `~/.ghpm/repo/`. Any `repo.toml` file anywhere in that directory
-tree contributes to the map — files are merged alphabetically by path, with later files taking precedence on conflicts.
-Invalid TOML is a fatal error. Each file is one section per package:
+Package names like `fzf` are resolved to sources through the registry: every `.toml` file anywhere under
+`~/.ghpm/registry/`, under any name, merged into one. Invalid TOML, or anything ghpm does not know, is a fatal error. A
+file has at most two top-level tables, `pkg` and `host`:
 
 ```toml
-[rg]
-uri = "github.com/BurntSushi/ripgrep"
+[pkg.rg]
+source = "github.com/BurntSushi/ripgrep"
 descr = "Recursively search directories with regex, respecting gitignore."
 aliases = ["ripgrep"]
+
+[host."gitlab.gnome.org"]
+provider = "gitlab"
 ```
 
-`uri` is the package's source: a host and a path, as in `github.com/owner/repo`. `descr` is optional — one sentence
+`source` is required: the package's host and path, as in `github.com/owner/repo`. `descr` is optional — one sentence
 about the tool, shown as a column by `ghpm find` and under the header by `ghpm info`. `aliases` is optional too — other
 names the tool is commonly called, accepted wherever the key is: `ghpm add ripgrep` installs `rg`. The package is always
-installed, listed and shimmed under its key. The older flat form (`fzf = "github.com/junegunn/fzf"`) is still read, so
-an existing personal `repo.toml` keeps working as is.
+installed, listed and shimmed under its key.
+
+`[host."<host>"]` says which provider (`github` or `gitlab`) a host other than `github.com` and `gitlab.com` speaks, for
+a host that should not be probed. Hosts are merged across files; if two files give one host different providers, that
+host is unusable until the files agree, and using it reports the host, the providers and the files.
+
+Two files may give one package name different sources. A bare name then matches each, and `add` asks for a pick in host
+order (`-y` takes the first). The same source given twice is one entry.
+
+`ghpm pull` fetches every `.toml` file at the root of each source in `registry_sources` and writes them into
+`~/.ghpm/registry/<source>/`, each only when GitHub's copy differs from the one there, and deletes cached files no
+longer upstream. You can also place your own `.toml` files under `~/.ghpm/registry/` in any layout — it is never touched
+by `ghpm tidy` and is managed manually (or via `ghpm pull`, which only touches `~/.ghpm/registry/<source>/`).
 
 ### How names are matched
 
 A command that acts takes a name whole. `add`, `remove`, `sync` and `info` accept a package's key or one of its aliases,
 exactly as spelled (case aside) — `rip` is not `ripgrep`, and a shorter spelling you want is another alias in your own
-`repo.toml`.
+registry file.
 
 A command that reads takes the start of a word. `find`, `list` and `outdated` match a term against the beginning of any
 word, a word being whatever sits between characters that are not letters or digits: `go` finds `golangci-lint` and
@@ -197,50 +211,7 @@ path you gave it:
 GitLab hosts are recognised but not yet installable. ghpm sends its token to `github.com` only; GitHub Enterprise hosts
 are asked without one. Once something is installed from a host that was probed, its provider is kept in the manifest, so
 the next run does not probe it again; a probe made by `find`, or for a host nothing is installed from, is forgotten.
-`ghpm tidy` drops a kept host no installed package is on.
-
-`ghpm pull` fetches `repo.toml` files from | | `skip_hash_check` | `false` | Permanently skip SHA256 hash verification
-(same as always passing `--skip-hash-check`) |
-
-### Repo map
-
-Package names like `fzf` are resolved to sources via `~/.ghpm/repo/`. Any `repo.toml` file anywhere in that directory
-tree contributes to the map — files are merged alphabetically by path, with later files taking precedence on conflicts.
-Invalid TOML is a fatal error. Each file is one section per package:
-
-```toml
-[rg]
-uri = "github.com/BurntSushi/ripgrep"
-descr = "Recursively search directories with regex, respecting gitignore."
-aliases = ["ripgrep"]
-```
-
-`uri` is the package's source: a host and a path, as in `github.com/owner/repo`. `descr` is optional — one sentence
-about the tool, shown as a column by `ghpm find` and under the header by `ghpm info`. `aliases` is optional too — other
-names the tool is commonly called, accepted wherever the key is: `ghpm add ripgrep` installs `rg`. The package is always
-installed, listed and shimmed under its key. The older flat form (`fzf = "github.com/junegunn/fzf"`) is still read, so
-an existing personal `repo.toml` keeps working as is.
-
-### How names are matched
-
-A command that acts takes a name whole. `add`, `remove`, `sync` and `info` accept a package's key or one of its aliases,
-exactly as spelled (case aside) — `rip` is not `ripgrep`, and a shorter spelling you want is another alias in your own
-`repo.toml`.
-
-A command that reads takes the start of a word. `find`, `list` and `outdated` match a term against the beginning of any
-word, a word being whatever sits between characters that are not letters or digits: `go` finds `golangci-lint` and
-`go-task`, and never `cargo`. `list` and `outdated` look at installed names and their aliases; `find` also looks at each
-entry's `owner/repo` and `descr`. Look with `find`, then act with the name it shows.
-
-GitHub itself is only searched as a fallback, and held to the same two rules. For a name the registry does not have,
-`add` and `info` offer the GitHub repos named exactly that, whoever owns them, and you pick one: `ghpm add fzf` would
-offer `junegunn/fzf` and never `junegunn/fzf.vim`. For a term that found nothing, `find` offers to search GitHub, and
-lists the repos whose name or description has a word starting with it. So a vague term goes to `find` first; `add` will
-not guess from it.
-
-`ghpm pull` fetches `repo.toml` files from the sources in `repo_sources` and writes them into `~/.ghpm/repo/`, each only
-when GitHub's copy differs from the one there. You can also place your own `repo.toml` files there in any layout —
-`~/.ghpm/repo/` is never touched by `ghpm tidy` and is managed manually (or via `ghpm pull`).
+`ghpm tidy` drops a kept host no installed package is on, and one the registry now states.
 
 `ghpm pull` also moves the tool ghpm uses itself, kept under `~/.ghpm/vendor/`, to its latest release:
 [wedge](https://github.com/meop/wedge), whose `mallet` stamps its shims. It says what it checked and what changed. No

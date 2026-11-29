@@ -97,7 +97,7 @@ func (o Outcome) FailedAhead(m Match) []HostResult {
 type Resolver struct {
 	Router   *provider.Router
 	Manifest *config.Manifest
-	Registry map[string]config.RepoEntry
+	Registry config.Registry
 	// Workers bounds the host lookups made at once.
 	Workers int
 }
@@ -126,6 +126,9 @@ func (r *Resolver) resolve(ctx context.Context, typed, ver string, find bool) (O
 		return Outcome{}, provider.ValidHost(first)
 	}
 	out := Outcome{order: r.Router.Hosts.Order()}
+	if err := r.Router.Hosts.Conflict(first); err != nil {
+		return Outcome{}, err
+	}
 	if _, ok := r.Router.Hosts.Known(first); ok {
 		return r.fullPath(ctx, out, typed, ver, find)
 	}
@@ -142,18 +145,56 @@ func (r *Resolver) resolve(ctx context.Context, typed, ver string, find bool) (O
 }
 
 // bare is a name of the registry's, the manifest's or the built-ins', whole or
-// as an alias, and nobody else's.
+// as an alias, and nobody else's. A name the registry's files give several
+// sources is one match each, in host order.
 func (r *Resolver) bare(name string) (Outcome, error) {
 	if err := config.ValidateName(name); err != nil {
 		return Outcome{}, err
 	}
 	name = config.CanonicalName(name, r.Manifest, r.Registry)
-	src, ok := config.LookupSource(name, r.Manifest, r.Registry)
-	if !ok {
+	sources := config.LookupSources(name, r.Manifest, r.Registry)
+	if len(sources) == 0 {
 		return Outcome{}, fmt.Errorf("not in the registry: %q (name it as org/project or host/org/project to look on the hosts)", name)
 	}
-	host := hostOf(src)
-	return Outcome{Matches: []Match{{Name: name, Source: src, Host: host}}}, nil
+	out := Outcome{order: r.Router.Hosts.Order()}
+	var ms []Match
+	for _, src := range sources {
+		ms = append(ms, Match{Name: name, Source: src, Host: hostOf(src)})
+	}
+	ms, err := r.usable(ms, out.order)
+	if err != nil {
+		return Outcome{}, err
+	}
+	out.Matches = ms
+	return out, nil
+}
+
+// usable is ms in host order, without the matches on a host the registry's
+// files disagree on. When none is left, the first of those hosts' conflicts is
+// the error.
+func (r *Resolver) usable(ms []Match, order []string) ([]Match, error) {
+	rank := func(host string) int {
+		if i := slices.Index(order, host); i >= 0 {
+			return i
+		}
+		return len(order)
+	}
+	var kept []Match
+	var conflict error
+	for _, m := range ms {
+		if err := r.Router.Hosts.Conflict(m.Host); err != nil {
+			if conflict == nil {
+				conflict = err
+			}
+			continue
+		}
+		kept = append(kept, m)
+	}
+	if len(kept) == 0 && conflict != nil {
+		return nil, conflict
+	}
+	sort.SliceStable(kept, func(i, j int) bool { return rank(kept[i].Host) < rank(kept[j].Host) })
+	return kept, nil
 }
 
 // fullPath is host/path: a registry source it equals exactly, or else that
@@ -187,7 +228,11 @@ func (r *Resolver) project(ctx context.Context, out Outcome, p, ver string) (Out
 	if _, _, err := provider.SplitSource("x/" + p); err != nil {
 		return Outcome{}, fmt.Errorf("invalid name %q: want org/project or host/org/project", p)
 	}
-	if ms := r.registryMatches(p, out.order); len(ms) > 0 {
+	if ms := r.registryMatches(p); len(ms) > 0 {
+		ms, err := r.usable(ms, out.order)
+		if err != nil {
+			return Outcome{}, err
+		}
 		out.Matches = ms
 		return out, nil
 	}
@@ -253,43 +298,30 @@ func (r *Resolver) lookup(ctx context.Context, host, p, ver string) HostResult {
 // registryKeyFor is the registry's key for source, which it names exactly. Where
 // two keys have it the first sorted is.
 func (r *Resolver) registryKeyFor(source string) (string, bool) {
-	for _, k := range sortedKeys(r.Registry) {
-		if r.Registry[k].URI == source {
-			return k, true
+	for _, k := range r.Registry.Names() {
+		for _, e := range r.Registry.Pkgs[k] {
+			if e.Source == source {
+				return k, true
+			}
 		}
 	}
 	return "", false
 }
 
-// registryMatches are the registry entries whose source has p for its path, in
-// host order and then by key.
-func (r *Resolver) registryMatches(p string, order []string) []Match {
+// registryMatches are the registry entries whose source has p for its path, by
+// key.
+func (r *Resolver) registryMatches(p string) []Match {
 	var ms []Match
-	for _, k := range sortedKeys(r.Registry) {
-		src := r.Registry[k].URI
-		host, sp, err := provider.SplitSource(src)
-		if err != nil || sp != p {
-			continue
+	for _, k := range r.Registry.Names() {
+		for _, e := range r.Registry.Pkgs[k] {
+			host, sp, err := provider.SplitSource(e.Source)
+			if err != nil || sp != p {
+				continue
+			}
+			ms = append(ms, Match{Name: k, Source: e.Source, Host: host})
 		}
-		ms = append(ms, Match{Name: k, Source: src, Host: host})
 	}
-	rank := func(host string) int {
-		if i := slices.Index(order, host); i >= 0 {
-			return i
-		}
-		return len(order)
-	}
-	sort.SliceStable(ms, func(i, j int) bool { return rank(ms[i].Host) < rank(ms[j].Host) })
 	return ms
-}
-
-func sortedKeys(m map[string]config.RepoEntry) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
 }
 
 func hostOf(source string) string {

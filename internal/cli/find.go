@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -16,33 +15,33 @@ func newFindCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "find [term...]",
 		Aliases: []string{"f", "fi", "se", "search"},
-		Short:   "List cached repos by name, alias, source or description; look an org/project up on the hosts",
+		Short:   "List registry packages by name, alias, source or description; look an org/project up on the hosts",
 		RunE:    runFind,
 	}
 	addNameFormatFlags(cmd)
 	return cmd
 }
 
-type repoMatch struct {
+type registryMatch struct {
 	name    string
 	aliases []string
 	source  string
 	descr   string
 }
 
-func newRepoMatch(name string, entry config.RepoEntry) repoMatch {
-	return repoMatch{name: name, aliases: entry.Aliases, source: entry.URI, descr: entry.Descr}
+func newRegistryMatch(name string, entry config.RegistryEntry) registryMatch {
+	return registryMatch{name: name, aliases: entry.Aliases, source: entry.Source, descr: entry.Descr}
 }
 
-// repoFound is find's question, and the widest ghpm asks: the term starts a
+// registryFound is find's question, and the widest ghpm asks: the term starts a
 // word of the entry's name, of an alias, of its owner/repo, or of its
 // description (config.WordStartsWith). find is where a half remembered name —
 // or only what the tool does, or whose it is — becomes the name to type, so it
 // reads everything the registry says about an entry. The commands that act
 // never do: they take a name or an alias whole.
-func repoFound(name string, entry config.RepoEntry, term string) bool {
+func registryFound(name string, entry config.RegistryEntry, term string) bool {
 	if config.WordStartsWith(name, term) ||
-		config.WordStartsWith(strings.TrimPrefix(entry.URI, "github.com/"), term) ||
+		config.WordStartsWith(strings.TrimPrefix(entry.Source, "github.com/"), term) ||
 		config.WordStartsWith(entry.Descr, term) {
 		return true
 	}
@@ -58,28 +57,24 @@ func runFind(cmd *cobra.Command, args []string) error {
 	}
 	// a slashed name is looked up on the hosts, which takes a token
 	onHosts := slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "/") })
-	ci, err := initCommand(ctx, cmdOptions{Manifest: true, Repos: true, GH: onHosts})
+	ci, err := initCommand(ctx, cmdOptions{Manifest: true, Registry: true, GH: onHosts})
 	if err != nil {
 		return err
 	}
-	repos := ci.repos
-	if len(repos) == 0 && !onHosts {
-		print("no repos cached")
+	registry := ci.registry
+	if len(registry.Pkgs) == 0 && !onHosts {
+		print("no registry packages cached")
 		return nil
 	}
 
 	if len(args) == 0 {
-		var all []repoMatch
-		for name, entry := range repos {
-			all = append(all, newRepoMatch(name, entry))
+		var all []registryMatch
+		for _, name := range registry.Names() {
+			for _, entry := range registry.Pkgs[name] {
+				all = append(all, newRegistryMatch(name, entry))
+			}
 		}
-		slices.SortFunc(all, func(a, b repoMatch) int {
-			return cmp.Compare(a.name, b.name)
-		})
-		names := make([]string, len(all))
-		for i, m := range all {
-			names[i] = m.name
-		}
+		names := matchNames(all)
 		if printNameList(names) {
 			return nil
 		}
@@ -98,26 +93,21 @@ func runFind(cmd *cobra.Command, args []string) error {
 			continue
 		}
 
-		var matches []repoMatch
-		for name, entry := range repos {
-			if repoFound(name, entry, term) {
-				matches = append(matches, newRepoMatch(name, entry))
+		var matches []registryMatch
+		for _, name := range registry.Names() {
+			for _, entry := range registry.Pkgs[name] {
+				if registryFound(name, entry, term) {
+					matches = append(matches, newRegistryMatch(name, entry))
+				}
 			}
 		}
 
 		if len(matches) == 0 {
-			print("no repos matching %q, name it as org/project to look on the hosts", term)
+			print("no registry packages matching %q, name it as org/project to look on the hosts", term)
 			continue
 		}
 
-		slices.SortFunc(matches, func(a, b repoMatch) int {
-			return cmp.Compare(a.name, b.name)
-		})
-
-		names := make([]string, len(matches))
-		for i, m := range matches {
-			names[i] = m.name
-		}
+		names := matchNames(matches)
 		if printNameList(names) {
 			continue
 		}
@@ -137,18 +127,15 @@ func findPath(ctx context.Context, ci *cmdInit, term string) {
 		return
 	}
 	if len(out.Results) == 0 {
-		var matches []repoMatch
+		var matches []registryMatch
 		for _, m := range out.Matches {
-			matches = append(matches, newRepoMatch(m.Name, ci.repos[m.Name]))
+			matches = append(matches, newRegistryMatch(m.Name, ci.registry.EntryFor(m.Name, m.Source)))
 		}
 		if len(matches) == 0 {
 			print("%s", noMatch(term, out))
 			return
 		}
-		names := make([]string, len(matches))
-		for i, m := range matches {
-			names[i] = m.name
-		}
+		names := matchNames(matches)
 		if !printNameList(names) {
 			printMatchTable(matches)
 		}
@@ -173,20 +160,20 @@ func findPath(ctx context.Context, ci *cmdInit, term string) {
 	if out.Note != "" {
 		print("%s", out.Note)
 	}
-	printTable([]string{"host", "uri", "result"}, rows, nil)
+	printTable([]string{"host", "source", "result"}, rows, nil)
 }
 
-// printMatchTable renders the repo table, dropping the aliases and descr
+// printMatchTable renders the registry table, dropping the aliases and descr
 // columns entirely when no matched entry has one, rather than print a column of
 // blanks.
-func printMatchTable(matches []repoMatch) {
-	withAliases := slices.ContainsFunc(matches, func(m repoMatch) bool { return len(m.aliases) > 0 })
-	withDescr := slices.ContainsFunc(matches, func(m repoMatch) bool { return m.descr != "" })
+func printMatchTable(matches []registryMatch) {
+	withAliases := slices.ContainsFunc(matches, func(m registryMatch) bool { return len(m.aliases) > 0 })
+	withDescr := slices.ContainsFunc(matches, func(m registryMatch) bool { return m.descr != "" })
 	headers := []string{"name"}
 	if withAliases {
 		headers = append(headers, "aliases")
 	}
-	headers = append(headers, "uri")
+	headers = append(headers, "source")
 	if withDescr {
 		headers = append(headers, "descr")
 	}
@@ -202,4 +189,13 @@ func printMatchTable(matches []repoMatch) {
 		}
 	}
 	printTable(headers, rows, nil)
+}
+
+// matchNames are the names of matches, which are in name order, each once.
+func matchNames(matches []registryMatch) []string {
+	names := make([]string, len(matches))
+	for i, m := range matches {
+		names[i] = m.name
+	}
+	return slices.Compact(names)
 }

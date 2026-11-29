@@ -15,7 +15,7 @@ func newPullCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "pull",
 		Aliases: []string{"p", "pu", "refresh", "ref"},
-		Short:   "Pull repo sources, and the wedge ghpm uses, to their latest",
+		Short:   "Pull registry sources, and the wedge ghpm uses, to their latest",
 		Args:    cobra.NoArgs,
 		RunE:    runPull,
 	}
@@ -53,9 +53,9 @@ func runPull(cmd *cobra.Command, args []string) error {
 		printFail(cfg, "%v", err)
 		return errSilent
 	}
-	syncResults, err := config.RefreshRepos(func(source, path string) { fetching(config.RepoLabel(source))(path) })
+	syncResults, err := config.RefreshRegistry(func(source, path string) { fetching(config.RegistryLabel(source))(path) })
 	if syncResults == nil && err != nil {
-		// RefreshRepos returns (nil, err) only when it can't even load settings
+		// RefreshRegistry returns (nil, err) only when it can't even load settings
 		// to find the configured sources — nothing to range over below, so
 		// without this check the command would silently exit 0 with no output.
 		// In every other case each source's own result carries its own error,
@@ -66,10 +66,10 @@ func runPull(cmd *cobra.Command, args []string) error {
 	}
 	for _, r := range syncResults {
 		if r.Err != nil {
-			printFail(cfg, "%s: %v", config.RepoLabel(r.Source), r.Err)
+			printFail(cfg, "%s: %v", config.RegistryLabel(r.Source), r.Err)
 			hadErrors = true
 		} else {
-			printPass(cfg, "%s", vendored.Said(config.RepoLabel(r.Source), r.From, r.To))
+			printPass(cfg, "%s", vendored.Said(config.RegistryLabel(r.Source), r.From, r.To))
 		}
 	}
 	if hadErrors {

@@ -83,11 +83,14 @@ itself enough to publish a real public release within about a minute.
 - `docs/asset-variants.md` — why asset selection orders toolchain variants as it does (`msvc` before `gnu` on Windows,
   `gnu` before `musl` on Linux, `gnullvm` as a `gnu` spelling); update it when `toolPrefs` or `toolSpellings` changes
 - `internal/cli/` — subcommands; `helpers.go` has shared shim-naming and confirm logic
-- `internal/config/` — manifest (JSON; golie's: `Sources`, `Extracts` and `Hosts`), settings (`config.toml`), repo map
-  (`repo.toml`, one `[name]` section per package with `uri`, `descr` and optional `aliases`; `parseRepoTable` refuses
-  any other key or shape, since the registry and ghpm change together), bare-name resolution (`CanonicalName`,
-  `LookupSource`; `RegistryHosts` is the hook for the registry's `[host]` tables, empty until the registry carries
-  them), the two name-matching primitives (`match.go`: `SameName`, `WordStartsWith`), semver, file locking
+- `internal/config/` — manifest (JSON; golie's: `Sources`, `Extracts` and `Hosts`), settings (`config.toml`,
+  `registry_sources`), the registry (`registry.go`: every `*.toml` under `registry/`, each with only `pkg` and `host`
+  tables — `[pkg.<name>]` with `source`, `descr` and optional `aliases`, `[host."<h>"]` with `provider`;
+  `parseRegistryFile` refuses any other key, a missing `source` or a provider that is not `github`/`gitlab`, since the
+  registry and ghpm change together; `LoadRegistry` merges the files into a `Registry` — a name's distinct sources in
+  file order, the hosts the files agree on, and a `HostConflict` for each host they do not), bare-name resolution
+  (`CanonicalName`, `LookupSources`), the two name-matching primitives (`match.go`: `SameName`, `WordStartsWith`),
+  semver, file locking
 - `internal/provider/` — what ghpm asks of a release host, in **full sources** (`github.com/sharkdp/bat`,
   `gitlab.com/group/subgroup/project`; `SplitSource` gives host and path, a path of two or more components). The
   `Provider` interface and the shared `Release`, `Asset`, `BatchItem` and `BatchResult` types; `ReleaseFor` (the release
@@ -150,9 +153,10 @@ itself enough to publish a real public release within about a minute.
   (`golang.org/x/term`) reads one line without echoing it — for a token
 - `internal/shim/` — where ghpm's shims live and what they may point at (bin, `vendor/wedge`, and the extract dir that
   marks a shim as ghpm's own); the stamping, and the guard that leaves a foreign file alone, are `golie/shim`
-- `internal/store/` — `~/.ghpm/` path helpers; `BinDir` is what goes on PATH (ghpm itself plus package shims);
-  `VendorDir` is what ghpm needs to work and deliberately does not — wedge's `mallet` under `vendor/wedge/` (`ShimDir`);
-  `TokenFile` and `HTTPCacheDir` are `internal/ghapi`'s
+- `internal/store/` — `~/.ghpm/` path helpers (golie's `layout` for `config.toml` and `cache/`; `RegistryDir` is
+  `registry/<source>/`); `BinDir` is what goes on PATH (ghpm itself plus package shims); `VendorDir` is what ghpm needs
+  to work and deliberately does not — wedge's `mallet` under `vendor/wedge/` (`ShimDir`); `TokenFile` and `HTTPCacheDir`
+  are `internal/ghapi`'s
 - `internal/faketool/` — test support only: stands a shell script in for a real executable on every platform (see
   **After every code change**), and a local server in for a GitHub release page (`Release`)
 - `internal/parallel/` — bounded worker pool used for parallel download+extract
@@ -195,6 +199,8 @@ and moves the version file (`golie/journal.Place`, `Point`); after the commit `g
 dir of everything else, leaving what a running program holds for tidy. A pointer, not a symlink or a junction: Windows
 hides from an elevated process (an administrator's ssh login) a link a user made, and a file reads the same everywhere.
 Downloaded assets are cached under `~/.ghpm/download/`. Shims land in `~/.ghpm/bin/` (which should be on `PATH`).
+Registry files are `~/.ghpm/registry/<source>/*.toml` (pulled) and any `*.toml` the user places under
+`~/.ghpm/registry/`; `ghpm tidy` never touches them.
 
 ## Key flows
 
@@ -337,7 +343,7 @@ way to _say_ a name, never a name to install under: add, remove and sync all can
 a `@pin` across), so the manifest, the shims and every later command only ever see the key. A command that **reads**
 (`find`, `list`, `outdated`) takes the **start of a word** (`WordStartsWith`: a word is what sits between anything that
 is not a letter or digit; never the middle or end of one, never a substring), and reads wider than a name —
-`findExtracts` puts a term to installed keys and their aliases, `repoFound` to a registry entry's key, aliases,
+`findExtracts` puts a term to installed keys and their aliases, `registryFound` to a registry entry's key, aliases,
 `owner/repo` and `descr`. Reading is wider on purpose: it is where a half remembered name becomes the one to act with.
 Do not add a third comparison; a new filter uses one of the two.
 
@@ -346,11 +352,13 @@ Do not add a third comparison; a new filter uses one of the two.
 lookup, and anything else asks the hosts for that exact path.
 
 - A **bare name** is the registry's, the manifest's or a built-in's (`gh`), whole or as an alias, and is never looked up
-  remotely. An unknown one is skipped with guidance to give a slashed name.
-- A **slashed name** whose first component is a known host is a **full path**: a registry `uri` it equals exactly (the
-  registry's key is then the name), or else that project on that host, taken as given; the release fetch is what says
-  whether it exists. A first component with a **dot** that is not known is probed with the rest as the project: if a
-  provider answers, it is a host (for this run); if not, the name is a project path, and when it then matches nothing
+  remotely. An unknown one is skipped with guidance to give a slashed name. What is installed or built in is one source;
+  the registry gives one match per distinct source its files list for the name (identical duplicates collapse), in host
+  order, so a name two files disagree on is the same numbered pick (and `-y`) as any other.
+- A **slashed name** whose first component is a known host is a **full path**: a registry `source` it equals exactly
+  (the registry's key is then the name), or else that project on that host, taken as given; the release fetch is what
+  says whether it exists. A first component with a **dot** that is not known is probed with the rest as the project: if
+  a provider answers, it is a host (for this run); if not, the name is a project path, and when it then matches nothing
   the skip message says the probe found no supported provider there. A dot alone cannot decide, since repository and
   group names have dots (`vercel/next.js`). A first component with a **port** is refused.
 - Any other slashed name is **`org/project`** (or a longer path of groups): first the registry entries whose path is
@@ -364,10 +372,15 @@ lookup, and anything else asks the hosts for that exact path.
   would take is unknown and the name is skipped with a message. With nobody to ask and no `-y`, the name is skipped too.
   **No match** skips that name and the rest go on. A failed host is shown as failed beside the matches (or, with none,
   in the skip message under "could not be checked on"), never folded into "not found".
+- A host two registry files give different providers is **unusable**: `Hosts.Known` and `Order` leave it out (even if
+  the manifest states it), it is never probed, and any use (`Hosts.Provider`, a full path on it, a bare name whose only
+  sources are on it) fails with the `HostConflict`, which names the host, the providers and the files. A bare name with
+  another usable source keeps that one. github.com and gitlab.com are built in and never in conflict.
 - The package name is the registry's key when it has one, else the project's last path component. `add` records the full
   source; once the install is whole it also records a **probed** host's provider in the manifest's `host` map
   (`Hosts.Remember`). A probe during `find`, or for a host nothing is installed from, is not kept. `remove` and `tidy`
-  drop a `host` entry no source is on (golie's `RemoveExtract`, `tidy.PruneOrphanHosts`).
+  drop a `host` entry no source is on (golie's `RemoveExtract`, `tidy.PruneOrphanHosts`); `tidy` also drops one the
+  registry now states (`Registry.Hosts`), and keeps one the registry's files disagree on.
 - `find` with a slashed name uses the same rules and lists: the registry's matches as the usual table, else one row per
   host looked up with `found <version>`, `absent`, `failed: <reason>` or `unsupported`. `find` with a bare term is still
   the registry's word-start match, and a term that finds nothing is just that: there is no fallback search.
@@ -450,22 +463,24 @@ by `golie/vendored`. Two calls, and the line between them is the design: **`Ensu
 release.** Every command that needs it calls `internal/cli.syncWedge`, which uses whatever is in the vendor dir — no
 network, no hash — fetching the latest only where there is none (a new machine, a removed dir), and then saying so in
 the same `asset fetching` line any download gets. **`ghpm pull` is the one command that moves it** (`refreshWedge`): the
-user runs it to mean "go and get what's new", and it prints one line for wedge, then one per repo source: a label first
-(`vendor - wedge`, golie's `vendored.Label`; `repo - github.com/meop/ghpm-config`, `config.RepoLabel`, the source whole,
-since two can share a repo's name), the detail in brackets, and no blank line between them. Each line is golie's
-`vendored.Said`, never ghpm's own wording, so every tool that vendors one reports a refresh the same way, and a download
-says the same label (`vendor - wedge: asset fetching [...]`). `doctor` names it the same, through golie's `doctor`
-package, with the version it holds (`present [0.9.1]`); a repo source's version is the short git hash of its
-`repo.toml`, which `config.fetchAndCacheRepos` asks GitHub for first, from the repo's root listing, and downloads the
-file, with the same `asset fetching` line, only when the hash differs from the copy here's. A tool updated behind a
-command the user ran for something else is exactly what this replaced. Nothing is used before it is checked: the archive
-against the release's `SHA256SUMS`, and that against its detached signature by the meop release key built into golie
-(`golie/sig`). A release that fails leaves what was there. The directory ends up holding the release's files, a
-`.version` written last (so a dir caught halfway reads as holding nothing, and is fetched again), and nothing else. A
-wedge pull does not restamp shims — that is `ghpm renew`, by the user's choice — and `pull` says so when wedge moved. A
-dry run skips the mallet sync entirely — the vendored toolchain isn't the change being previewed, and vendoring it to
-preview something else would be a real write. Never add it to `upgrade`, and never have `Ensure` look for a newer
-release. GitHub itself is reached through `internal/ghapi`, never a vendored `gh`.
+user runs it to mean "go and get what's new", and it prints one line for wedge, then one per registry source: a label
+first (`vendor - wedge`, golie's `vendored.Label`; `registry - github.com/meop/ghpm-config`, `config.RegistryLabel`, the
+source whole), the detail in brackets, and no blank line between them. Each line is golie's `vendored.Said`, never
+ghpm's own wording, so every tool that vendors one reports a refresh the same way, and a download says the same label
+(`vendor - wedge: asset fetching [...]`). `doctor` names it the same, through golie's `doctor` package, with the version
+it holds (`present [0.9.1]`); a registry source's version is a short digest of its files' git hashes.
+`config.fetchAndCacheRegistry` asks GitHub first for the root listing of the repository and takes every `*.toml` in it
+(not those in subdirectories), downloads each, with the same `asset fetching` line, only when its hash differs from the
+copy here's, checks each parses, and only then writes them into `registry/<source>/` and deletes the cached files that
+are no longer upstream; one bad file fails the source and changes nothing. A tool updated behind a command the user ran
+for something else is exactly what this replaced. Nothing is used before it is checked: the archive against the
+release's `SHA256SUMS`, and that against its detached signature by the meop release key built into golie (`golie/sig`).
+A release that fails leaves what was there. The directory ends up holding the release's files, a `.version` written last
+(so a dir caught halfway reads as holding nothing, and is fetched again), and nothing else. A wedge pull does not
+restamp shims — that is `ghpm renew`, by the user's choice — and `pull` says so when wedge moved. A dry run skips the
+mallet sync entirely — the vendored toolchain isn't the change being previewed, and vendoring it to preview something
+else would be a real write. Never add it to `upgrade`, and never have `Ensure` look for a newer release. GitHub itself
+is reached through `internal/ghapi`, never a vendored `gh`.
 
 **Remove** — per arg: look up the installed manifest entry (`not installed` for a miss) → **gate table**
 (name/version/pin/uri/assets) via the shared `gate()` helper + confirm, same as add/sync/download/upgrade (dry-run shows

@@ -2,6 +2,7 @@ package resolve_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -25,7 +26,7 @@ type env struct {
 	probe    *fakegh.Probe
 	manifest *config.Manifest
 	hosts    *provider.Hosts
-	registry map[string]config.RepoEntry
+	registry config.Registry
 	r        *resolve.Resolver
 }
 
@@ -36,7 +37,7 @@ func newEnv(t *testing.T) *env {
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "AppData", "Local"))
-	e := &env{gh: fakegh.New(t), probe: fakegh.NewProbe(), manifest: manifest.New(), registry: map[string]config.RepoEntry{}}
+	e := &env{gh: fakegh.New(t), probe: fakegh.NewProbe(), manifest: manifest.New(), registry: config.Registry{}}
 	old := provider.ProbeClient
 	provider.ProbeClient = e.probe.Client()
 	t.Cleanup(func() { provider.ProbeClient = old })
@@ -55,6 +56,12 @@ func (e *env) release(host, repo string, tags ...string) {
 	for _, tag := range tags {
 		s.AddRelease(repo, fakegh.Release{Tag: tag})
 	}
+}
+
+// add puts an entry in the registry the resolver reads.
+func (e *env) add(name string, entry config.RegistryEntry) {
+	e.registry.Add(name, entry)
+	e.r.Registry = e.registry
 }
 
 // ghe makes host a known Enterprise host, by the manifest.
@@ -93,7 +100,7 @@ var ctx = context.Background()
 
 func TestBareName_IsTheRegistrysAloneAndNeverLookedUp(t *testing.T) {
 	e := newEnv(t)
-	e.registry["rg"] = config.RepoEntry{URI: "github.com/BurntSushi/ripgrep", Aliases: []string{"ripgrep"}}
+	e.add("rg", config.RegistryEntry{Source: "github.com/BurntSushi/ripgrep", Aliases: []string{"ripgrep"}})
 	e.manifest.Sources["bat"] = "github.com/sharkdp/bat"
 	// a project that exists on a host is not a registry name
 	e.release("", "junegunn/fzf", "v1.0.0")
@@ -128,7 +135,7 @@ func TestBareName_IsTheRegistrysAloneAndNeverLookedUp(t *testing.T) {
 
 func TestFullPath_OnAKnownHost(t *testing.T) {
 	e := newEnv(t)
-	e.registry["rg"] = config.RepoEntry{URI: "github.com/BurntSushi/ripgrep"}
+	e.add("rg", config.RegistryEntry{Source: "github.com/BurntSushi/ripgrep"})
 	e.hosts.Registry = map[string]string{"gl.example.org": provider.GitLab}
 
 	cases := []struct{ typed, name, source string }{
@@ -217,9 +224,9 @@ func TestAHostWithAPort_IsRejected(t *testing.T) {
 func TestOrgProject_RegistrySourcesComeFirstInHostOrder(t *testing.T) {
 	e := newEnv(t)
 	e.ghe("ghe.example.com")
-	e.registry["zzz-tool"] = config.RepoEntry{URI: "ghe.example.com/org/tool"}
-	e.registry["tool"] = config.RepoEntry{URI: "github.com/org/tool"}
-	e.registry["other"] = config.RepoEntry{URI: "github.com/org/other"}
+	e.add("zzz-tool", config.RegistryEntry{Source: "ghe.example.com/org/tool"})
+	e.add("tool", config.RegistryEntry{Source: "github.com/org/tool"})
+	e.add("other", config.RegistryEntry{Source: "github.com/org/other"})
 	// the lookup would find a third, which the registry's answer makes unnecessary
 	e.release("", "org/tool", "v1.0.0")
 
@@ -416,7 +423,7 @@ func TestFind_ListsEveryHostsResult(t *testing.T) {
 	}
 
 	// a registry match answers with no lookup, as it does for add
-	e.registry["tool"] = config.RepoEntry{URI: "github.com/org/tool"}
+	e.add("tool", config.RegistryEntry{Source: "github.com/org/tool"})
 	before := e.calls()
 	out, _ = e.r.Find(ctx, "org/tool")
 	if len(out.Matches) != 1 || len(out.Results) != 0 || e.calls() != before {
@@ -440,5 +447,85 @@ func TestFind_NothingIsKept(t *testing.T) {
 	}
 	if len(e.manifest.Hosts) != 0 {
 		t.Errorf("a probe during find is not kept: %v", e.manifest.Hosts)
+	}
+}
+
+// TestBareName_ADuplicateNameIsEveryDistinctSourceInHostOrder: files that give
+// one name different sources leave a pick, in host order; the same source twice
+// is one row.
+func TestBareName_ADuplicateNameIsEveryDistinctSourceInHostOrder(t *testing.T) {
+	e := newEnv(t)
+	e.ghe("ghe.example.com")
+	e.add("tool", config.RegistryEntry{Source: "ghe.example.com/org/tool"})
+	e.add("tool", config.RegistryEntry{Source: "gitlab.com/org/tool"})
+	e.add("tool", config.RegistryEntry{Source: "github.com/org/tool"})
+	e.add("tool", config.RegistryEntry{Source: "github.com/org/tool"})
+
+	out, err := e.r.Resolve(ctx, "tool", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"github.com/org/tool", "gitlab.com/org/tool", "ghe.example.com/org/tool"}
+	if got := sources(out.Matches); !slices.Equal(got, want) {
+		t.Errorf("matches %v, want %v", got, want)
+	}
+	for _, m := range out.Matches {
+		if m.Name != "tool" {
+			t.Errorf("each installs as the registry's key: %+v", m)
+		}
+	}
+	if n := e.calls(); n != 0 {
+		t.Errorf("a bare name is never looked up: %d requests", n)
+	}
+}
+
+// TestBareName_InstalledOrBuiltInIsOneSourceEvenWhenTheRegistryHasMore
+func TestBareName_InstalledIsOneSourceEvenWhenTheRegistryHasMore(t *testing.T) {
+	e := newEnv(t)
+	e.add("tool", config.RegistryEntry{Source: "github.com/org/tool"})
+	e.add("tool", config.RegistryEntry{Source: "gitlab.com/org/tool"})
+	e.manifest.Sources["tool"] = "gitlab.com/org/tool"
+	out, err := e.r.Resolve(ctx, "tool", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sources(out.Matches); !slices.Equal(got, []string{"gitlab.com/org/tool"}) {
+		t.Errorf("matches %v", got)
+	}
+}
+
+// TestConflictedHost: a host two registry files give different providers is not
+// known and not in the order, and any use of it says why.
+func TestConflictedHost(t *testing.T) {
+	e := newEnv(t)
+	e.hosts.Conflicts = map[string]error{"git.example.org": errors.New("registry files disagree on the provider of host git.example.org")}
+	e.manifest.Hosts["git.example.org"] = manifest.Host{Provider: provider.GitLab}
+	e.add("foo", config.RegistryEntry{Source: "git.example.org/team/foo"})
+	e.add("both", config.RegistryEntry{Source: "git.example.org/team/both"})
+	e.add("both", config.RegistryEntry{Source: "github.com/team/both"})
+
+	if _, ok := e.hosts.Known("git.example.org"); ok {
+		t.Error("a conflicted host is known")
+	}
+	if slices.Contains(e.hosts.Order(), "git.example.org") {
+		t.Errorf("a conflicted host is in the order: %v", e.hosts.Order())
+	}
+	// its only source reports the conflict, for a bare name and for a full path
+	for _, typed := range []string{"foo", "git.example.org/team/foo", "git.example.org/x/y"} {
+		_, err := e.r.Resolve(ctx, typed, "")
+		if err == nil || !strings.Contains(err.Error(), "git.example.org") || !strings.Contains(err.Error(), "disagree") {
+			t.Errorf("%s: err = %v, want the conflict", typed, err)
+		}
+	}
+	// another source of the same name is still usable
+	out, err := e.r.Resolve(ctx, "both", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sources(out.Matches); !slices.Equal(got, []string{"github.com/team/both"}) {
+		t.Errorf("matches %v", got)
+	}
+	if n := e.calls(); n != 0 {
+		t.Errorf("a conflicted host is not probed: %d requests", n)
 	}
 }

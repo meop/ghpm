@@ -10,21 +10,21 @@ import (
 )
 
 type Settings struct {
-	CacheTTL      string            `toml:"cache_ttl"`
-	Color         map[string]string `toml:"color"`
-	NoColor       bool              `toml:"no_color"`
-	NumParallel   int               `toml:"num_parallel"`
-	RepoSources   []string          `toml:"repo_sources"`
-	SkipHashCheck bool              `toml:"skip_hash_check"`
+	CacheTTL        string            `toml:"cache_ttl"`
+	Color           map[string]string `toml:"color"`
+	NoColor         bool              `toml:"no_color"`
+	NumParallel     int               `toml:"num_parallel"`
+	RegistrySources []string          `toml:"registry_sources"`
+	SkipHashCheck   bool              `toml:"skip_hash_check"`
 }
 
-// Sources are the repo sources refresh fetches: the configured ones, or the
+// Sources are the registry sources refresh fetches: the configured ones, or the
 // default's when none are.
 func (s *Settings) Sources() []string {
-	if len(s.RepoSources) == 0 {
-		return defaultSettings().RepoSources
+	if len(s.RegistrySources) == 0 {
+		return defaultSettings().RegistrySources
 	}
-	return s.RepoSources
+	return s.RegistrySources
 }
 
 func defaultSettings() *Settings {
@@ -38,19 +38,18 @@ func defaultSettings() *Settings {
 			"pass": "green",
 			"warn": "yellow",
 		},
-		NoColor:       false,
-		NumParallel:   5,
-		RepoSources:   []string{RepoGhpmConfig.URI},
-		SkipHashCheck: false,
+		NoColor:         false,
+		NumParallel:     5,
+		RegistrySources: []string{RepoGhpmConfig.Source},
+		SkipHashCheck:   false,
 	}
 }
 
 func LoadSettings() (*Settings, error) {
-	dir, err := store.Dir()
+	path, err := store.ConfigPath()
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, "config.toml")
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return defaultSettings(), nil
@@ -74,7 +73,7 @@ func EnsureDirs() error {
 		filepath.Join(base, "bin"),
 		filepath.Join(base, "extract"),
 		filepath.Join(base, "download"),
-		filepath.Join(base, "repo"),
+		filepath.Join(base, "registry"),
 	} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return err

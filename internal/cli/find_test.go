@@ -12,9 +12,9 @@ import (
 	"github.com/meop/golie/ui"
 )
 
-func writeRepoTOML(t *testing.T, content string) {
+func writeRegistryTOML(t *testing.T, content string) {
 	t.Helper()
-	base, err := store.ReposBaseDir()
+	base, err := store.RegistryBaseDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,19 +22,19 @@ func writeRepoTOML(t *testing.T, content string) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "repo.toml"), []byte(content), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "registry.toml"), []byte(content), 0644); err != nil {
 		t.Fatal(err)
 	}
 }
 
-const aliasedRepos = `
-[rg]
-uri = "github.com/BurntSushi/ripgrep"
+const aliasedRegistry = `
+[pkg.rg]
+source = "github.com/BurntSushi/ripgrep"
 descr = "Line-oriented regex search tool."
 aliases = ["ripgrep"]
 
-[fzf]
-uri = "github.com/junegunn/fzf"
+[pkg.fzf]
+source = "github.com/junegunn/fzf"
 descr = "Command-line fuzzy finder."
 `
 
@@ -44,7 +44,7 @@ descr = "Command-line fuzzy finder."
 func TestRunFind_WordStart(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
-	writeRepoTOML(t, aliasedRepos)
+	writeRegistryTOML(t, aliasedRegistry)
 	ui.SetNonInteractive(true)
 	t.Cleanup(func() { ui.SetNonInteractive(false) })
 
@@ -70,7 +70,7 @@ func TestRunFind_WordStart(t *testing.T) {
 	// the end of a word is not its start, and with nobody to ask there is no deeper search
 	for _, term := range []string{"grep", "finder.x", "zf"} {
 		out := find(term)
-		if !strings.Contains(out, "no repos matching") {
+		if !strings.Contains(out, "no registry packages matching") {
 			t.Errorf("find %q should match nothing:\n%s", term, out)
 		}
 	}
@@ -82,7 +82,7 @@ func TestRunRemove_ByAlias(t *testing.T) {
 	withHome(t)
 	yes = true
 	defer func() { yes = false }()
-	writeRepoTOML(t, aliasedRepos)
+	writeRegistryTOML(t, aliasedRegistry)
 	manifest := func() *config.Manifest {
 		return &config.Manifest{
 			Sources:  map[string]string{"rg": "github.com/BurntSushi/ripgrep"},
@@ -118,7 +118,7 @@ func TestRunRemove_ByAlias(t *testing.T) {
 func TestRunList_ByAliasWordStart(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
-	writeRepoTOML(t, aliasedRepos)
+	writeRegistryTOML(t, aliasedRegistry)
 	writeManifest(t, &config.Manifest{
 		Sources: map[string]string{
 			"fzf": "github.com/junegunn/fzf",

@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -95,20 +96,23 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 	}
 
 	for _, source := range cfg.Sources() {
-		if v, file, err := config.RepoVersion(source); err != nil {
-			fail(config.RepoLabel(source), err.Error())
+		if v, dir, err := config.RegistryVersion(source); err != nil {
+			fail(config.RegistryLabel(source), err.Error())
 		} else if v == "" {
-			warn(config.RepoLabel(source), "not present — `ghpm pull` installs it")
+			warn(config.RegistryLabel(source), "not present — `ghpm pull` installs it")
 		} else {
-			pass(config.RepoLabel(source), doctor.Present(v, file))
+			pass(config.RegistryLabel(source), doctor.Present(v, dir))
 		}
 	}
 
-	repos, repoErr := config.LoadRepos()
-	if repoErr != nil {
-		fail("repos", repoErr.Error())
+	reg, regErr := config.LoadRegistry()
+	if regErr != nil {
+		fail("registry", regErr.Error())
 	} else {
-		pass("repos", fmt.Sprintf("%d mappings", len(repos)))
+		pass("registry", fmt.Sprintf("%d packages, %d hosts", len(reg.Pkgs), len(reg.Hosts)))
+		for _, host := range slices.Sorted(maps.Keys(reg.Conflicts)) {
+			fail("registry", reg.Conflicts[host].Error())
+		}
 	}
 
 	manifest, manifestErr := config.LoadManifest()

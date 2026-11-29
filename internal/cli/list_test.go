@@ -37,7 +37,8 @@ func TestFilterExtracts(t *testing.T) {
 
 func TestCanonicalKey(t *testing.T) {
 	m := &config.Manifest{Sources: map[string]string{"rg": "github.com/BurntSushi/ripgrep"}}
-	repos := map[string]config.RepoEntry{"rg": {URI: "github.com/BurntSushi/ripgrep", Aliases: []string{"ripgrep"}}}
+	var repos config.Registry
+	repos.Add("rg", config.RegistryEntry{Source: "github.com/BurntSushi/ripgrep", Aliases: []string{"ripgrep"}})
 	cases := []struct{ typed, want string }{
 		{"rg", "rg"},
 		{"ripgrep", "rg"},
@@ -60,7 +61,8 @@ func TestFindExtracts(t *testing.T) {
 		"rg":       {Version: "3"},
 		"ast-grep": {Version: "4"},
 	}
-	repos := map[string]config.RepoEntry{"rg": {Aliases: []string{"ripgrep"}}}
+	var repos config.Registry
+	repos.Add("rg", config.RegistryEntry{Aliases: []string{"ripgrep"}})
 	keys := func(terms ...string) string {
 		got := findExtracts(extracts, terms, repos)
 		names := make([]string, 0, len(got))
@@ -95,9 +97,9 @@ func TestFindExtracts(t *testing.T) {
 	}
 }
 
-func TestRepoFound(t *testing.T) {
-	entry := config.RepoEntry{
-		URI:     "github.com/BurntSushi/ripgrep",
+func TestRegistryFound(t *testing.T) {
+	entry := config.RegistryEntry{
+		Source:  "github.com/BurntSushi/ripgrep",
 		Descr:   "Line-oriented regex search tool.",
 		Aliases: []string{"ripgrep"},
 	}
@@ -117,8 +119,8 @@ func TestRepoFound(t *testing.T) {
 		{"nosuch", false},
 	}
 	for _, c := range cases {
-		if got := repoFound("rg", entry, c.term); got != c.want {
-			t.Errorf("repoFound(%q) = %v, want %v", c.term, got, c.want)
+		if got := registryFound("rg", entry, c.term); got != c.want {
+			t.Errorf("registryFound(%q) = %v, want %v", c.term, got, c.want)
 		}
 	}
 }

@@ -50,7 +50,7 @@ type infoOutcome struct {
 
 func runInfo(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	ci, err := initCommand(ctx, cmdOptions{Manifest: true, GH: true, Repos: true})
+	ci, err := initCommand(ctx, cmdOptions{Manifest: true, GH: true, Registry: true})
 	if err != nil {
 		return err
 	}
@@ -123,7 +123,7 @@ func runInfo(cmd *cobra.Command, args []string) error {
 
 		sep()
 		print("%s (%s)", o.arg, o.source)
-		if descr := ci.repos[o.pkgName].Descr; descr != "" {
+		if descr := ci.registry.EntryFor(o.pkgName, o.source).Descr; descr != "" {
 			print("%s", descr)
 		}
 		print("%s", strings.Repeat("─", 60))

@@ -21,8 +21,8 @@ type Dirs interface {
 	StageDir(key, version string) (string, error)
 	ReleaseDir(source, version string) (string, error)
 	ReleaseBaseDir() (string, error)
-	RepoDir(source string) (string, error)
-	ReposBaseDir() (string, error)
+	RegistryDir(source string) (string, error)
+	RegistryBaseDir() (string, error)
 }
 
 type LocalDirs struct{}
@@ -44,10 +44,10 @@ func (*LocalDirs) ReleaseDir(source, version string) (string, error) {
 	return ReleaseDir(source, version)
 }
 func (*LocalDirs) ReleaseBaseDir() (string, error) { return ReleaseBaseDir() }
-func (*LocalDirs) RepoDir(source string) (string, error) {
-	return RepoDir(source)
+func (*LocalDirs) RegistryDir(source string) (string, error) {
+	return RegistryDir(source)
 }
-func (*LocalDirs) ReposBaseDir() (string, error) { return ReposBaseDir() }
+func (*LocalDirs) RegistryBaseDir() (string, error) { return RegistryBaseDir() }
 
 // UserHomeDir returns the user's real home in production and an explicitly
 // isolated home in tests. Test binaries refuse to fall back to the real home:
@@ -62,7 +62,7 @@ func UsingTestHome() bool { return home.UsingTest(testHomeEnv) }
 
 // Layout is ~/.ghpm as golie lays a state directory out: bin, vendor,
 // extract and download, with the manifest and the lock beside them. Only
-// repo/ below is ghpm's own.
+// registry/ below is ghpm's own.
 func Layout() (layout.Layout, error) {
 	home, err := UserHomeDir()
 	if err != nil {
@@ -99,8 +99,17 @@ func TokenFile() (string, error) {
 	return filepath.Join(base, "token"), nil
 }
 
+// ConfigPath is the optional config.toml of the user's preferences.
+func ConfigPath() (string, error) {
+	l, err := Layout()
+	return l.ConfigPath(), err
+}
+
 // HTTPCacheDir holds the GitHub API answers ghpm keeps for its cache_ttl.
-func HTTPCacheDir() (string, error) { return ghpmSubDir(false, "cache") }
+func HTTPCacheDir() (string, error) {
+	l, err := Layout()
+	return l.CacheDir(), err
+}
 
 // BinDir holds ghpm itself and the shims it stamps for packages — everything
 // meant to be on the user's PATH.
@@ -170,16 +179,20 @@ func ReleaseBaseDir() (string, error) {
 	return l.DownloadsDir(), err
 }
 
-func ReposBaseDir() (string, error) {
-	return ghpmSubDir(false, "repo")
+// RegistryBaseDir holds the registry files, pulled and hand-placed, under
+// registry/<source>/.
+func RegistryBaseDir() (string, error) {
+	return ghpmSubDir(false, "registry")
 }
 
 // SourceToRelPath converts a source URI (e.g. "github.com/owner/repo") to a
 // relative filesystem path using the OS path separator.
 func SourceToRelPath(source string) string { return layout.SourceToRelPath(source) }
 
-func RepoDir(source string) (string, error) {
-	base, err := ReposBaseDir()
+// RegistryDir is where the registry files pulled from source are kept. It is
+// created.
+func RegistryDir(source string) (string, error) {
+	base, err := RegistryBaseDir()
 	if err != nil {
 		return "", err
 	}

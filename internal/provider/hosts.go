@@ -38,6 +38,10 @@ var builtin = map[string]string{
 type Hosts struct {
 	// Registry is host to provider, from the registry's [host] tables.
 	Registry map[string]string
+	// Conflicts are the hosts the registry's files give different providers: each
+	// is unusable, so it is neither known nor in the order, and any use of it
+	// reports its error.
+	Conflicts map[string]error
 	// Manifest is the manifest whose host map is the third answer.
 	Manifest *manifest.Manifest
 
@@ -56,10 +60,22 @@ func ValidHost(host string) error {
 	return nil
 }
 
+// Conflict is the error of a host the registry's files disagree on, or nil.
+// github.com and gitlab.com are built in and never in conflict.
+func (h *Hosts) Conflict(host string) error {
+	if _, ok := builtin[host]; ok {
+		return nil
+	}
+	return h.Conflicts[host]
+}
+
 // Known is the provider a host is known to speak, without a probe.
 func (h *Hosts) Known(host string) (string, bool) {
 	if p, ok := builtin[host]; ok {
 		return p, true
+	}
+	if h.Conflicts[host] != nil {
+		return "", false
 	}
 	if p, ok := h.Registry[host]; ok && p != "" {
 		return p, true
@@ -101,6 +117,9 @@ func (h *Hosts) Order() []string {
 // found is kept for this run. A host with a port is turned away.
 func (h *Hosts) Provider(ctx context.Context, host, path string) (string, error) {
 	if err := ValidHost(host); err != nil {
+		return "", err
+	}
+	if err := h.Conflict(host); err != nil {
 		return "", err
 	}
 	if p, ok := h.Known(host); ok {

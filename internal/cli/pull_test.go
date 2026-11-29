@@ -12,13 +12,13 @@ import (
 )
 
 // TestRunRefresh_SaysEachThingOnALineOfItsOwn: pull says what it did to
-// the vendored wedge and each repo source on one line, labelled first, with no
-// blank line between them. A download says so on the line before, a repo
-// source's included, and a repo source's version is its file's git hash.
+// the vendored wedge and each registry source on one line, labelled first, with no
+// blank line between them. A download says so on the line before, a registry
+// source's included, and a registry source's version is a digest of its files.
 func TestRunRefresh_SaysEachThingOnALineOfItsOwn(t *testing.T) {
 	withHome(t)
-	writeSettings(t, &config.Settings{RepoSources: []string{"github.com/meop/ghpm-config"}})
-	fakeAPI(t).Files["meop/ghpm-config"] = map[string][]byte{"repo.toml": []byte("[fzf]\nuri = \"github.com/junegunn/fzf\"\n")}
+	writeSettings(t, &config.Settings{RegistrySources: []string{"github.com/meop/ghpm-config"}})
+	fakeAPI(t).Files["meop/ghpm-config"] = map[string][]byte{"registry.toml": []byte("[pkg.fzf]\nsource = \"github.com/junegunn/fzf\"\n")}
 	serveWedgeRelease(t, "2.0.0", fakeMalletBody)
 
 	var buf bytes.Buffer
@@ -32,8 +32,8 @@ func TestRunRefresh_SaysEachThingOnALineOfItsOwn(t *testing.T) {
 	want := []string{
 		"vendor - wedge: asset fetching [",
 		"✓ vendor - wedge: installed [2.0.0]",
-		"repo - github.com/meop/ghpm-config: asset fetching [repo.toml]...",
-		"✓ repo - github.com/meop/ghpm-config: installed [",
+		"registry - github.com/meop/ghpm-config: asset fetching [registry.toml]...",
+		"✓ registry - github.com/meop/ghpm-config: installed [",
 	}
 	if len(lines) != len(want) {
 		t.Fatalf("refresh printed %d lines, want %d:\n%s", len(lines), len(want), buf.String())

@@ -109,7 +109,7 @@ func printFailedTable(cfg *config.Settings, noun string, items []failedItem) {
 type cmdInit struct {
 	cfg      *config.Settings
 	manifest *config.Manifest
-	repos    map[string]config.RepoEntry
+	registry config.Registry
 	unlock   func()
 	// client is the release host client, routing each source to its provider;
 	// hosts is its answer to which provider a host speaks
@@ -136,7 +136,7 @@ type cmdOptions struct {
 	GH            bool
 	Shim          bool
 	Dirs          bool
-	Repos         bool
+	Registry      bool
 	SkipHashCheck bool
 }
 
@@ -192,22 +192,21 @@ func initCommand(ctx context.Context, opts cmdOptions) (*cmdInit, error) {
 		}
 	}
 
-	if opts.Repos {
-		repos, repoErr := config.LoadRepos()
-		if repoErr != nil {
-			printFail(cfg, "could not load repos: %v", repoErr)
+	if opts.Registry || opts.GH {
+		reg, err := config.LoadRegistry()
+		if err != nil {
+			printFail(cfg, "could not load the registry: %v", err)
 			return nil, ci.fail()
 		}
-		ci.repos = repos
+		ci.registry = reg
 	}
 
 	if opts.GH {
-		regHosts, err := config.RegistryHosts()
-		if err != nil {
-			printFail(cfg, "could not load registry hosts: %v", err)
-			return nil, ci.fail()
+		conflicts := map[string]error{}
+		for host, c := range ci.registry.Conflicts {
+			conflicts[host] = c
 		}
-		ci.hosts = &provider.Hosts{Registry: regHosts, Manifest: ci.manifest}
+		ci.hosts = &provider.Hosts{Registry: ci.registry.Hosts, Conflicts: conflicts, Manifest: ci.manifest}
 		router := provider.NewRouter(ci.hosts, map[string]provider.Provider{
 			provider.GitHub: gh.New(),
 			provider.GitLab: gitlab.New(),
@@ -217,7 +216,7 @@ func initCommand(ctx context.Context, opts cmdOptions) (*cmdInit, error) {
 		if manifest == nil {
 			manifest = &config.Manifest{}
 		}
-		ci.resolver = &resolve.Resolver{Router: router, Manifest: manifest, Registry: ci.repos, Workers: cfg.NumParallel}
+		ci.resolver = &resolve.Resolver{Router: router, Manifest: manifest, Registry: ci.registry, Workers: cfg.NumParallel}
 	}
 
 	return ci, nil
@@ -639,8 +638,8 @@ func assetNames(chosens []provider.Asset) []string {
 }
 
 // buildBatchItems constructs version-check batch items for non-fixed extracts,
-// resolving each package's source from repos and parsing any pin constraint.
-func buildBatchItems(extracts map[string]config.PackageEntry, repos map[string]string) []provider.BatchItem {
+// resolving each package's source from sources and parsing any pin constraint.
+func buildBatchItems(extracts map[string]config.PackageEntry, sources map[string]string) []provider.BatchItem {
 	items := make([]provider.BatchItem, 0, len(extracts))
 	for key, pkg := range extracts {
 		if pkg.Pin == "fixed" {
@@ -657,7 +656,7 @@ func buildBatchItems(extracts map[string]config.PackageEntry, repos map[string]s
 		}
 		items = append(items, provider.BatchItem{
 			Key:    key,
-			Source: repos[pkgName],
+			Source: sources[pkgName],
 			Pin:    c,
 		})
 	}
@@ -669,9 +668,9 @@ func buildBatchItems(extracts map[string]config.PackageEntry, repos map[string]s
 // package is installed under and leaving the pin as typed. remove and sync both
 // act on what they are given, so they take a name whole — see
 // config.CanonicalName.
-func canonicalKey(arg string, manifest *config.Manifest, repos map[string]config.RepoEntry) string {
+func canonicalKey(arg string, manifest *config.Manifest, reg config.Registry) string {
 	base, pin, pinned := config.ParseVersionSuffix(arg)
-	base = config.CanonicalName(base, manifest, repos)
+	base = config.CanonicalName(base, manifest, reg)
 	if pinned {
 		return base + "@" + pin
 	}
@@ -707,14 +706,14 @@ func filterExtracts(extracts map[string]config.PackageEntry, names []string) map
 // both list rg. With no terms it returns extracts unchanged, so those commands
 // list everything by default. Reading is wider than acting on purpose: this is
 // where a half remembered name becomes the one to hand remove or sync.
-func findExtracts(extracts map[string]config.PackageEntry, terms []string, repos map[string]config.RepoEntry) map[string]config.PackageEntry {
+func findExtracts(extracts map[string]config.PackageEntry, terms []string, reg config.Registry) map[string]config.PackageEntry {
 	if len(terms) == 0 {
 		return extracts
 	}
 	found := make(map[string]config.PackageEntry)
 	for k, p := range extracts {
 		base, _, _ := config.ParseVersionSuffix(k)
-		names := append([]string{k}, repos[base].Aliases...)
+		names := append([]string{k}, reg.AliasesOf(base)...)
 		if slices.ContainsFunc(terms, func(term string) bool {
 			return slices.ContainsFunc(names, func(name string) bool { return config.WordStartsWith(name, term) })
 		}) {

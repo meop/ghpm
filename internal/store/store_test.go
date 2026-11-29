@@ -100,29 +100,29 @@ func TestReleaseDir_Structure(t *testing.T) {
 	}
 }
 
-func TestReposBaseDir(t *testing.T) {
+func TestRegistryBaseDir(t *testing.T) {
 	home := withHome(t)
-	dir, err := ReposBaseDir()
+	dir, err := RegistryBaseDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(home, ".ghpm", "repo")
+	want := filepath.Join(home, ".ghpm", "registry")
 	if dir != want {
-		t.Errorf("ReposBaseDir() = %q, want %q", dir, want)
+		t.Errorf("RegistryBaseDir() = %q, want %q", dir, want)
 	}
 }
 
-func TestRepoDir_Structure(t *testing.T) {
+func TestRegistryDir_Structure(t *testing.T) {
 	home := withHome(t)
-	dir, err := RepoDir("github.com/meop/ghpm-config")
+	dir, err := RegistryDir("github.com/meop/ghpm-config")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(home, ".ghpm", "repo", "github.com", "meop", "ghpm-config")
+	want := filepath.Join(home, ".ghpm", "registry", "github.com", "meop", "ghpm-config")
 	if dir != want {
-		t.Errorf("RepoDir = %q, want %q", dir, want)
+		t.Errorf("RegistryDir = %q, want %q", dir, want)
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		t.Errorf("RepoDir did not create directory: %v", err)
+		t.Errorf("RegistryDir did not create directory: %v", err)
 	}
 }

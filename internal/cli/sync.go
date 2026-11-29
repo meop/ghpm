@@ -67,7 +67,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	}
 	force, _ := cmd.Flags().GetBool("force")
 	ctx := cmd.Context()
-	ci, err := initCommand(ctx, cmdOptions{Lock: true, Manifest: true, GH: true, Shim: true, Repos: true, SkipHashCheck: true})
+	ci, err := initCommand(ctx, cmdOptions{Lock: true, Manifest: true, GH: true, Shim: true, Registry: true, SkipHashCheck: true})
 	if err != nil {
 		return err
 	}
@@ -89,7 +89,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 				failedItems = append(failedItems, refuseItself(cfg, op, len(args) == 1)...)
 				continue
 			}
-			matched := filterExtracts(manifest.Extracts, []string{canonicalKey(name, manifest, ci.repos)})
+			matched := filterExtracts(manifest.Extracts, []string{canonicalKey(name, manifest, ci.registry)})
 			if len(matched) == 0 {
 				print("%s: not installed", name)
 				continue

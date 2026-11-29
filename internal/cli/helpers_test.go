@@ -204,16 +204,16 @@ func TestInitCommand_WithLock(t *testing.T) {
 	ci.close()
 }
 
-func TestInitCommand_ReposLoadFailure(t *testing.T) {
+func TestInitCommand_EmptyRegistry(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
 
-	ci, err := initCommand(context.Background(), cmdOptions{Repos: true})
+	ci, err := initCommand(context.Background(), cmdOptions{Registry: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ci.repos == nil {
-		t.Error("repos should be empty map, not nil")
+	if len(ci.registry.Pkgs) != 0 {
+		t.Errorf("a missing registry directory is an empty registry: %v", ci.registry)
 	}
 }
 

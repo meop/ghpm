@@ -24,7 +24,7 @@ func newRemoveCmd() *cobra.Command {
 }
 
 func runRemove(cmd *cobra.Command, args []string) error {
-	ci, err := initCommand(context.Background(), cmdOptions{Lock: true, Manifest: true, Repos: true})
+	ci, err := initCommand(context.Background(), cmdOptions{Lock: true, Manifest: true, Registry: true})
 	if err != nil {
 		return err
 	}
@@ -51,7 +51,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 			failedItems = append(failedItems, refuseItself(cfg, "remove", len(args) == 1)...)
 			continue
 		}
-		key := canonicalKey(arg, manifest, ci.repos)
+		key := canonicalKey(arg, manifest, ci.registry)
 		pkg, ok := manifest.Extracts[key]
 		if !ok {
 			print("%s: not installed", arg)

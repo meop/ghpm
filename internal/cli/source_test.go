@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/fakegh"
 	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/ghpm/internal/store"
 	"github.com/meop/golie/tidy"
 )
 
@@ -44,7 +46,7 @@ func newSourcesEnv(t *testing.T) *sourcesEnv {
 
 func (e *sourcesEnv) init(t *testing.T) *cmdInit {
 	t.Helper()
-	ci, err := initCommand(context.Background(), cmdOptions{Manifest: true, GH: true, Repos: true})
+	ci, err := initCommand(context.Background(), cmdOptions{Manifest: true, GH: true, Registry: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +98,57 @@ func TestChooseSource_SeveralMatchesAreANumberedPickInHostOrder(t *testing.T) {
 	ui.SetInput(strings.NewReader("0\n"))
 	if _, err := chooseSource(context.Background(), ci, "org/tool", ""); err == nil {
 		t.Error("0 skips")
+	}
+}
+
+// A bare name that two registry files give different sources is the same numbered
+// pick, and -y takes the first row.
+func TestChooseSource_ADuplicateRegistryNameIsANumberedPick(t *testing.T) {
+	e := newSourcesEnv(t)
+	writeRegistryTOML(t, "[pkg.tool]\nsource = \"ghe.example.com/org/tool\"\n")
+	base, _ := store.RegistryBaseDir()
+	if err := os.WriteFile(filepath.Join(base, "test", "other.toml"), []byte("[pkg.tool]\nsource = \"github.com/org/tool\"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ci := e.init(t)
+
+	ui.SetInput(strings.NewReader("2\n"))
+	p, err := chooseSource(context.Background(), ci, "tool", "")
+	if err != nil || p.name != "tool" || p.source != "ghe.example.com/org/tool" {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	if out := e.out.String(); !strings.Contains(out, "1) github.com/org/tool") || !strings.Contains(out, "2) ghe.example.com/org/tool") {
+		t.Errorf("rows in host order:\n%s", out)
+	}
+
+	yes = true
+	t.Cleanup(func() { yes = false })
+	if p, err := chooseSource(context.Background(), ci, "tool", ""); err != nil || p.source != "github.com/org/tool" {
+		t.Errorf("-y takes the first row: %+v, %v", p, err)
+	}
+	if n := len(e.gh.Calls()); n != 0 {
+		t.Errorf("a bare name is not looked up: %v", e.gh.Calls())
+	}
+}
+
+// A host two registry files disagree on is reported, naming the host, the
+// providers and the files, wherever it is used.
+func TestChooseSource_AConflictedRegistryHostIsReported(t *testing.T) {
+	e := newSourcesEnv(t)
+	writeRegistryTOML(t, "[pkg.foo]\nsource = \"git.example.org/team/foo\"\n[host.\"git.example.org\"]\nprovider = \"gitlab\"\n")
+	base, _ := store.RegistryBaseDir()
+	if err := os.WriteFile(filepath.Join(base, "test", "other.toml"), []byte("[host.\"git.example.org\"]\nprovider = \"github\"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ci := e.init(t)
+	_, err := chooseSource(context.Background(), ci, "foo", "")
+	if err == nil {
+		t.Fatal("expected the conflict")
+	}
+	for _, want := range []string{"git.example.org", "gitlab in test/registry.toml", "github in test/other.toml"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q lacks %q", err, want)
+		}
 	}
 }
 
@@ -245,11 +298,11 @@ func TestRunFind_ListsEachHostsResultForAnOrgProject(t *testing.T) {
 
 	// nothing is installed or recorded, and a name nobody holds is no longer searched for
 	e.out.Reset()
-	writeRepoTOML(t, aliasedRepos)
+	writeRegistryTOML(t, aliasedRegistry)
 	if err := runFind(nil, []string{"nosuchtool"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(e.out.String(), "no repos matching") {
+	if !strings.Contains(e.out.String(), "no registry packages matching") {
 		t.Errorf("%s", e.out.String())
 	}
 	for _, c := range e.gh.Calls() {
@@ -288,11 +341,11 @@ func TestTidy_DropsHostsNoSourceIsOn(t *testing.T) {
 	writeManifest(t, m)
 
 	dryRun = true
-	if cleanOrphanedHosts(nil, m); len(m.Hosts) != 2 {
+	if cleanOrphanedHosts(nil, m, config.Registry{}); len(m.Hosts) != 2 {
 		t.Errorf("a dry run drops nothing: %v", m.Hosts)
 	}
 	dryRun = false
-	if !cleanOrphanedHosts(nil, m) {
+	if !cleanOrphanedHosts(nil, m, config.Registry{}) {
 		t.Error("something was tidied")
 	}
 	if _, ok := m.Hosts["unused.example.org"]; ok || len(m.Hosts) != 1 {
@@ -305,8 +358,47 @@ func TestTidy_DropsHostsNoSourceIsOn(t *testing.T) {
 	if got := tidy.FindOrphanHosts(m); len(got) != 0 {
 		t.Errorf("%v", got)
 	}
-	if cleanOrphanedHosts(nil, m) {
+	if cleanOrphanedHosts(nil, m, config.Registry{}) {
 		t.Error("nothing is left to tidy")
+	}
+}
+
+// TestTidy_DropsHostsTheRegistryNowStates: a host in use still loses its manifest
+// entry once the registry states it, and a host the registry's files disagree
+// on keeps it.
+func TestTidy_DropsHostsTheRegistryNowStates(t *testing.T) {
+	newSourcesEnv(t)
+	yes = true
+	t.Cleanup(func() { yes = false })
+	m := &config.Manifest{
+		Sources:  map[string]string{"a": "stated.example.org/o/a", "b": "disputed.example.org/o/b", "c": "probed.example.org/o/c"},
+		Extracts: map[string]config.PackageEntry{},
+		Hosts: map[string]manifest.Host{
+			"stated.example.org":   {Provider: provider.GitLab},
+			"disputed.example.org": {Provider: provider.GitLab},
+			"probed.example.org":   {Provider: provider.GitHub},
+		},
+	}
+	writeManifest(t, m)
+	reg := config.Registry{
+		Hosts:     map[string]string{"stated.example.org": provider.GitLab},
+		Conflicts: map[string]config.HostConflict{"disputed.example.org": {Host: "disputed.example.org"}},
+	}
+
+	dryRun = true
+	if cleanOrphanedHosts(nil, m, reg); len(m.Hosts) != 3 {
+		t.Errorf("a dry run drops nothing: %v", m.Hosts)
+	}
+	dryRun = false
+	if !cleanOrphanedHosts(nil, m, reg) {
+		t.Error("something was tidied")
+	}
+	if _, ok := m.Hosts["stated.example.org"]; ok || len(m.Hosts) != 2 {
+		t.Errorf("only the registry-stated host goes: %v", m.Hosts)
+	}
+	saved, err := config.LoadManifest()
+	if err != nil || len(saved.Hosts) != 2 {
+		t.Errorf("saved %v, %v", saved.Hosts, err)
 	}
 }
 

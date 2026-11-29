@@ -31,7 +31,7 @@ func newTidyCmd() *cobra.Command {
 }
 
 func runTidy(cmd *cobra.Command, args []string) error {
-	ci, err := initCommand(context.Background(), cmdOptions{Lock: true, Manifest: true})
+	ci, err := initCommand(context.Background(), cmdOptions{Lock: true, Manifest: true, Registry: true})
 	if err != nil {
 		return err
 	}
@@ -69,7 +69,7 @@ func runTidy(cmd *cobra.Command, args []string) error {
 		cleanOrphanedFonts(cfg, manifest, releaseDir),
 		cleanOrphanedExtracts(cfg, manifest),
 		cleanOrphanedReleases(cfg, releaseDir, manifest),
-		cleanOrphanedHosts(cfg, manifest),
+		cleanOrphanedHosts(cfg, manifest, ci.registry),
 		cleanStaleHTTPCache(cfg),
 	}
 	if !slices.Contains(tidied, true) {
@@ -379,13 +379,20 @@ func cleanOrphanedReleases(cfg *config.Settings, releaseDir string, manifest *co
 }
 
 // cleanOrphanedHosts drops the manifest's host entries that no installed source
-// is on any more: a host's provider is only kept for installs that need it.
-// Which they are is golie's (tidy.FindOrphanHosts, tidy.PruneOrphanHosts).
-func cleanOrphanedHosts(cfg *config.Settings, manifest *config.Manifest) bool {
+// is on any more, and those the registry now states: a host's provider is only
+// kept for installs that need it, and where nothing else says it. Which hosts
+// no install is on is golie's (tidy.FindOrphanHosts, tidy.PruneOrphanHosts).
+func cleanOrphanedHosts(cfg *config.Settings, manifest *config.Manifest, reg config.Registry) bool {
 	hosts := tidy.FindOrphanHosts(manifest)
+	for host := range manifest.Hosts {
+		if _, stated := reg.Hosts[host]; stated && !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
 	if len(hosts) == 0 {
 		return false
 	}
+	slices.Sort(hosts)
 	rows := make([][]string, len(hosts))
 	for i, h := range hosts {
 		rows[i] = []string{h, manifest.Hosts[h].Provider}
@@ -399,7 +406,9 @@ func cleanOrphanedHosts(cfg *config.Settings, manifest *config.Manifest) bool {
 	if !promptConfirm(fmt.Sprintf("remove %d unused host(s)", len(hosts))) {
 		return true
 	}
-	tidy.PruneOrphanHosts(manifest)
+	for _, h := range hosts {
+		delete(manifest.Hosts, h)
+	}
 	if err := saveManifest(cfg, manifest); err != nil {
 		return true
 	}
