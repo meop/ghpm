@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/store"
 )
 
 type ctxKey struct{}
@@ -35,7 +35,7 @@ func cmdWithExpiredContext() *cobra.Command {
 }
 
 // writeFakeShim stamps what shim.IsShim looks for, so a test fixture is a shim
-// ghpm would recognize as its own rather than a stranger's binary.
+// gitbin would recognize as its own rather than a stranger's binary.
 func writeFakeShim(t *testing.T, path string) {
 	t.Helper()
 	extracts, err := store.ExtractsDir()

@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/store"
 	"github.com/meop/golie/ui"
 )
 
 func withHome(t *testing.T) string {
 	t.Helper()
 	tmp := t.TempDir()
-	t.Setenv("GHPM_TEST_HOME", tmp)
+	t.Setenv("GITBIN_TEST_HOME", tmp)
 	t.Setenv("HOME", tmp)
 	t.Setenv("USERPROFILE", tmp)
 	t.Setenv("LOCALAPPDATA", filepath.Join(tmp, "AppData", "Local"))
@@ -32,7 +32,7 @@ func makeBinDir(t *testing.T, files ...string) string {
 		t.Fatal(err)
 	}
 	for _, name := range files {
-		// a fixture bin has to look like a shim ghpm stamped, or tidy will rightly
+		// a fixture bin has to look like a shim gitbin stamped, or tidy will rightly
 		// leave it alone as somebody else's binary
 		writeFakeShim(t, filepath.Join(binDir, name))
 	}
@@ -280,7 +280,7 @@ func TestCleanOrphanedBinShims_KeepsSelfManaged(t *testing.T) {
 	yes = true
 	defer func() { yes = false }()
 
-	binDir := makeBinDir(t, exeName("ghpm"), "orphan")
+	binDir := makeBinDir(t, exeName("gitbin"), "orphan")
 
 	manifest := &config.Manifest{
 		Sources:  map[string]string{},
@@ -289,8 +289,8 @@ func TestCleanOrphanedBinShims_KeepsSelfManaged(t *testing.T) {
 
 	cleanOrphanedBinShims(nil, manifest)
 
-	// gh is a package now, not machinery, so bin/ exempts only ghpm itself
-	for _, name := range []string{exeName("ghpm")} {
+	// gh is a package now, not machinery, so bin/ exempts only gitbin itself
+	for _, name := range []string{exeName("gitbin")} {
 		if _, err := os.Lstat(filepath.Join(binDir, name)); err != nil {
 			t.Errorf("%s was removed but should have been kept", name)
 		}

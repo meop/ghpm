@@ -1,14 +1,14 @@
 # Release asset variants
 
 Many releases ship more than one asset for the same operating system and architecture, differing only in toolchain or C
-library. This explains how ghpm orders those variants and why.
+library. This explains how gitbin orders those variants and why.
 
 ## How the preference is applied
 
 Asset selection (`internal/asset/match.go`) first decides which assets match the host's operating system, architecture,
 package name, and archive type. The toolchain and archive preferences (`toolPrefs`, `extPrefs`) only order assets that
-tie on those checks. When more than one variant ties, ghpm lists them in preference order rather than choosing silently;
-it picks automatically only when a single candidate remains.
+tie on those checks. When more than one variant ties, gitbin lists them in preference order rather than choosing
+silently; it picks automatically only when a single candidate remains.
 
 | Host    | Preference          | Effect                                               |
 | ------- | ------------------- | ---------------------------------------------------- |
@@ -27,9 +27,9 @@ Linux. Shared release templates copied the pair along. Today it mainly serves pe
 MSYS2 users.
 
 On Windows ARM64 the GNU-family build is `aarch64-pc-windows-gnullvm`. Rust has no `aarch64-pc-windows-gnu`, because the
-GCC-based MinGW toolchain has no complete Windows on Arm support; the LLVM-based llvm-mingw does. ghpm treats `gnullvm`
-as a spelling of `gnu` (`toolSpellings`), so it ranks with the GNU family, behind MSVC. A release could ship both
-`x86_64-pc-windows-gnu` and `x86_64-pc-windows-gnullvm`; they would then tie and be listed side by side.
+GCC-based MinGW toolchain has no complete Windows on Arm support; the LLVM-based llvm-mingw does. gitbin treats
+`gnullvm` as a spelling of `gnu` (`toolSpellings`), so it ranks with the GNU family, behind MSVC. A release could ship
+both `x86_64-pc-windows-gnu` and `x86_64-pc-windows-gnullvm`; they would then tie and be listed side by side.
 
 ## Linux: GNU before musl
 
@@ -49,5 +49,5 @@ example bottom's `x86_64-unknown-linux-gnu-2-17` asset).
 
 ## Related
 
-[ghpm-config](https://github.com/meop/ghpm-config) records each registry project's release variants
+[gitbin-config](https://github.com/meop/gitbin-config) records each registry project's release variants
 (`release-matrix.md`) and the rules for which projects it lists (`release-policy.md`).

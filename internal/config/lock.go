@@ -5,7 +5,7 @@ import (
 
 	"github.com/meop/golie/lock"
 
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/store"
 )
 
 var lockPathFn = defaultLockPath
@@ -19,13 +19,13 @@ func defaultLockPath() (string, error) {
 }
 
 // CheckLock attempts a single non-blocking lock acquisition to detect whether
-// another ghpm process is running. Returns nil if the lock is free.
+// another gitbin process is running. Returns nil if the lock is free.
 func CheckLock() error {
 	path, err := lockPathFn()
 	if err != nil {
 		return err
 	}
-	return lock.Check(path, "ghpm")
+	return lock.Check(path, "gitbin")
 }
 
 func AcquireLock() (func(), error) {
@@ -33,5 +33,5 @@ func AcquireLock() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	return lock.Acquire(path, "ghpm")
+	return lock.Acquire(path, "gitbin")
 }

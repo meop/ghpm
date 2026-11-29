@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"github.com/meop/ghpm/internal/asset"
+	"github.com/meop/gitbin/internal/asset"
 )
 
 func TestBinShimName(t *testing.T) {

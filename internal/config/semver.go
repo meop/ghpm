@@ -8,7 +8,7 @@ import (
 )
 
 // Version pins and junk-stripping are golie's, shared with every tool built on it; these names are how the rest of
-// ghpm has always spelled them. Ordering is ghpm's own: only ghpm meets pre-release tags, since goup installs go's
+// gitbin has always spelled them. Ordering is gitbin's own: only gitbin meets pre-release tags, since goup installs go's
 // stable releases or exactly the one it is told.
 
 type (

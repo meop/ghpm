@@ -81,10 +81,10 @@ func writeTarGz(t *testing.T, srcDir, name string, files map[string]string) {
 	}
 }
 
-// TestClassify covers ghpm's own suffix→(codec, isTar) decision — including
+// TestClassify covers gitbin's own suffix→(codec, isTar) decision — including
 // the alias/canonical pairs (tgz vs tar.gz, etc.) — without needing any real
 // compressed bytes. Whether a given codec's library actually decodes
-// correctly is that library's own concern, not ghpm's to re-verify.
+// correctly is that library's own concern, not gitbin's to re-verify.
 func TestClassify(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -184,7 +184,7 @@ func TestExtractPackage_BareBinary(t *testing.T) {
 }
 
 // TestExtractPackage_UnrecognizedSuffixCopiedRaw covers suffixes classify
-// doesn't recognize (including formats ghpm has no decoder for, like legacy
+// doesn't recognize (including formats gitbin has no decoder for, like legacy
 // Unix "compress" or lzip): same as a genuinely bare binary, the bytes are
 // copied through unchanged rather than guessed at or rejected here.
 func TestExtractPackage_UnrecognizedSuffixCopiedRaw(t *testing.T) {

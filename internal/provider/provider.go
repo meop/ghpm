@@ -1,4 +1,4 @@
-// Package provider is what ghpm asks of a release host: GitHub (github.com and
+// Package provider is what gitbin asks of a release host: GitHub (github.com and
 // GitHub Enterprise hosts) or GitLab (gitlab.com and self-managed instances).
 //
 // Everything here speaks in full sources, a host and a project path with no
@@ -17,8 +17,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/httpc"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/httpc"
 	"github.com/meop/golie/vers"
 )
 

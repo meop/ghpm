@@ -1,12 +1,12 @@
-// Package ghapi is ghpm's one way to GitHub's API: go-gh's HTTP client for the
-// host asked, with ghpm's own token for that host, and never gh's config,
+// Package ghapi is gitbin's one way to GitHub's API: go-gh's HTTP client for the
+// host asked, with gitbin's own token for that host, and never gh's config,
 // keyring or binary.
 //
 // A token is optional. github.com's is GH_TOKEN, then GITHUB_TOKEN, then the
-// file `ghpm auth login` kept; an Enterprise host's is GH_ENTERPRISE_TOKEN,
+// file `gitbin auth login` kept; an Enterprise host's is GH_ENTERPRISE_TOKEN,
 // then GITHUB_ENTERPRISE_TOKEN, then its file. A token goes to the host it is
 // for and no other. With none, requests are anonymous, REST only, and answered
-// from ghpm's cache by conditional requests where they can be.
+// from gitbin's cache by conditional requests where they can be.
 package ghapi
 
 import (
@@ -26,9 +26,9 @@ import (
 
 	"github.com/cli/go-gh/v2/pkg/api"
 
-	"github.com/meop/ghpm/internal/httpc"
-	"github.com/meop/ghpm/internal/store"
-	"github.com/meop/ghpm/internal/token"
+	"github.com/meop/gitbin/internal/httpc"
+	"github.com/meop/gitbin/internal/store"
+	"github.com/meop/gitbin/internal/token"
 )
 
 // Where requests go. Vars, not consts, so a test can point them at a local
@@ -64,10 +64,10 @@ var (
 	ErrNotFound    = httpc.ErrNotFound
 )
 
-// Token is the token ghpm uses for host, a GitHub host, and where it came
+// Token is the token gitbin uses for host, a GitHub host, and where it came
 // from; "" for both when there is none. github.com's is GH_TOKEN, then
 // GITHUB_TOKEN; any other host's is GH_ENTERPRISE_TOKEN, then
-// GITHUB_ENTERPRISE_TOKEN; failing those, the file `ghpm auth login` kept.
+// GITHUB_ENTERPRISE_TOKEN; failing those, the file `gitbin auth login` kept.
 func Token(host string) (string, token.Source) { return token.Lookup(host, token.GitHub) }
 
 // User is the login tok belongs to on host, as the host says: the check `auth
@@ -119,7 +119,7 @@ func GetRaw(ctx context.Context, path, accept string) ([]byte, error) {
 
 // GraphQL posts query and gives back the response body whole: a batch's
 // partial errors are in it, for the caller to read beside the data. A ttl
-// above zero answers from ghpm's cache while an answer to the same query is
+// above zero answers from gitbin's cache while an answer to the same query is
 // younger than it. GitHub answers GraphQL only to a token, so it is for a
 // caller that has one.
 func GraphQL(ctx context.Context, query string, ttl time.Duration) ([]byte, error) {
@@ -170,7 +170,7 @@ func DoFor(ctx context.Context, host, method, path string, body []byte, headers 
 	tok, src := Token(host)
 	resp, err := send(ctx, host, tok, ttl, method, url, body, headers)
 	if err != nil && tok != "" && errors.Is(err, ErrAuthFailed) {
-		return nil, fmt.Errorf("%w; check the token from %s, or run `ghpm auth login %s` for a new one", err, src, host)
+		return nil, fmt.Errorf("%w; check the token from %s, or run `gitbin auth login %s` for a new one", err, src, host)
 	}
 	return resp, err
 }
@@ -212,7 +212,7 @@ func client(host, tok string, ttl time.Duration) (*http.Client, error) {
 		CacheDir:      cacheDir,
 		CheckRedirect: httpc.CheckRedirect,
 		LogIgnoreEnv:  true,
-		Headers:       map[string]string{"Accept": "application/vnd.github+json", "User-Agent": "ghpm"},
+		Headers:       map[string]string{"Accept": "application/vnd.github+json", "User-Agent": "gitbin"},
 	})
 	if err != nil {
 		return nil, err

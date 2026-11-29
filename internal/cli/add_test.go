@@ -7,12 +7,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/golie/ui"
 )
 
 // TestApplyShimPlan_FailedShimNotRecorded guards against a failed shim.Create
-// (e.g. a stale non-ghpm binary occupying the target) still reading back as installed.
+// (e.g. a stale non-gitbin binary occupying the target) still reading back as installed.
 func TestApplyShimPlan_FailedShimNotRecorded(t *testing.T) {
 	var buf bytes.Buffer
 	ui.SetOutput(&buf)
@@ -26,7 +26,7 @@ func TestApplyShimPlan_FailedShimNotRecorded(t *testing.T) {
 	}
 
 	failingCreate := func(shimName, binaryName, pkgDir, binSubdir string, force bool) error {
-		return fmt.Errorf("%s exists and is not a ghpm shim — pass --force to replace it", shimName)
+		return fmt.Errorf("%s exists and is not a gitbin shim — pass --force to replace it", shimName)
 	}
 	unusedEnsureFontDir := func() (string, error) { return "", nil }
 	unusedInstallFont := func(srcPath, fontsDir string) error { return nil }
@@ -64,7 +64,7 @@ func TestApplyShimPlan_PartialSuccessOnlyRecordsWhatSucceeded(t *testing.T) {
 
 	create := func(shimName, binaryName, pkgDir, binSubdir string, force bool) error {
 		if shimName == "bad" {
-			return fmt.Errorf("bad exists and is not a ghpm shim")
+			return fmt.Errorf("bad exists and is not a gitbin shim")
 		}
 		return nil
 	}

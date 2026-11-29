@@ -7,7 +7,7 @@ func TestSourceFromPath(t *testing.T) {
 		input string
 		want  string
 	}{
-		{"github.com/meop/ghpm/v1.0.0/asset.tar.gz", "github.com/meop/ghpm"},
+		{"github.com/meop/gitbin/v1.0.0/asset.tar.gz", "github.com/meop/gitbin"},
 		{"github.com/cli/cli/v2.67.0/gh.tar.gz", "github.com/cli/cli"},
 		{"short", ""},
 	}

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/store"
 )
 
 func userFontDir() (string, error) {

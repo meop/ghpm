@@ -12,11 +12,11 @@ import (
 
 	"github.com/meop/golie/ui"
 
-	"github.com/meop/ghpm/internal/fakegh"
-	"github.com/meop/ghpm/internal/fakegitlab"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/store"
-	"github.com/meop/ghpm/internal/token"
+	"github.com/meop/gitbin/internal/fakegh"
+	"github.com/meop/gitbin/internal/fakegitlab"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/store"
+	"github.com/meop/gitbin/internal/token"
 )
 
 func authCmd(t *testing.T, sub string, args ...string) (*cobra.Command, *bytes.Buffer) {
@@ -73,7 +73,7 @@ func TestAuthLogin_KeepsATokenGitHubTakes(t *testing.T) {
 	}
 	path := tokenPath(t, "github.com")
 	home, _ := store.UserHomeDir()
-	if want := filepath.Join(home, ".ghpm", "token", "github.com"); path != want {
+	if want := filepath.Join(home, ".gitbin", "token", "github.com"); path != want {
 		t.Errorf("token path %q, want %q", path, want)
 	}
 	data, rerr := os.ReadFile(path)

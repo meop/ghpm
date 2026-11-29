@@ -6,10 +6,10 @@ import (
 	"github.com/meop/golie/vendored"
 	"github.com/meop/golie/wedge"
 
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/store"
 )
 
-// syncWedge makes sure ghpm has its vendored mallet and shim templates: what
+// syncWedge makes sure gitbin has its vendored mallet and shim templates: what
 // is there is used, with no network, and only where there are none is wedge's
 // latest fetched. `pull` is what moves it to a newer release.
 func syncWedge(ctx context.Context) error {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"regexp"
 
-	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/gitbin/internal/config"
 )
 
 // Release tags can share a repo while describing distinct products: dua-cli

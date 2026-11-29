@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/store"
 )
 
 func makeFontFile(t *testing.T, dir, name string) {

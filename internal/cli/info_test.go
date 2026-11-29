@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/fakegh"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/fakegh"
 	"github.com/meop/golie/ui"
 )
 

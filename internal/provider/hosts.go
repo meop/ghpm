@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/meop/ghpm/internal/ghapi"
-	"github.com/meop/ghpm/internal/httpc"
-	"github.com/meop/ghpm/internal/token"
+	"github.com/meop/gitbin/internal/ghapi"
+	"github.com/meop/gitbin/internal/httpc"
+	"github.com/meop/gitbin/internal/token"
 	"github.com/meop/golie/manifest"
 )
 
@@ -26,7 +26,7 @@ var ProbeClient = &http.Client{Timeout: 15 * time.Second}
 // answered for the project asked about.
 var ErrNoProvider = errors.New("no supported provider answers there")
 
-// builtin are the hosts ghpm knows without being told.
+// builtin are the hosts gitbin knows without being told.
 var builtin = map[string]string{
 	"github.com": GitHub,
 	"gitlab.com": GitLab,
@@ -235,7 +235,7 @@ func probeOne(ctx context.Context, client *http.Client, u, field, tok string) (s
 		return "", err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "ghpm")
+	req.Header.Set("User-Agent", "gitbin")
 	if tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}

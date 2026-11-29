@@ -8,7 +8,7 @@ import (
 
 	"github.com/meop/golie/ui"
 
-	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/gitbin/internal/config"
 )
 
 // TestRunRefresh_SaysEachThingOnALineOfItsOwn: pull says what it did to
@@ -17,8 +17,8 @@ import (
 // source's included, and a registry source's version is a digest of its files.
 func TestRunRefresh_SaysEachThingOnALineOfItsOwn(t *testing.T) {
 	withHome(t)
-	writeSettings(t, &config.Settings{RegistrySources: []string{"github.com/meop/ghpm-config"}})
-	fakeAPI(t).Files["meop/ghpm-config"] = map[string][]byte{"registry.toml": []byte("[pkg.fzf]\nsource = \"github.com/junegunn/fzf\"\n")}
+	writeSettings(t, &config.Settings{RegistrySources: []string{"github.com/meop/gitbin-config"}})
+	fakeAPI(t).Files["meop/gitbin-config"] = map[string][]byte{"registry.toml": []byte("[pkg.fzf]\nsource = \"github.com/junegunn/fzf\"\n")}
 	serveWedgeRelease(t, "2.0.0", fakeMalletBody)
 
 	var buf bytes.Buffer
@@ -32,8 +32,8 @@ func TestRunRefresh_SaysEachThingOnALineOfItsOwn(t *testing.T) {
 	want := []string{
 		"vendor - wedge: asset fetching [",
 		"✓ vendor - wedge: installed [2.0.0]",
-		"registry - github.com/meop/ghpm-config: asset fetching [registry.toml]...",
-		"✓ registry - github.com/meop/ghpm-config: installed [",
+		"registry - github.com/meop/gitbin-config: asset fetching [registry.toml]...",
+		"✓ registry - github.com/meop/gitbin-config: installed [",
 	}
 	if len(lines) != len(want) {
 		t.Fatalf("refresh printed %d lines, want %d:\n%s", len(lines), len(want), buf.String())

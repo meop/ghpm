@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/store"
 	"github.com/meop/golie/pointer"
 )
 
@@ -136,7 +136,7 @@ func TestPrune_KeepsOnlyTheVersionFileAndItsVersion(t *testing.T) {
 }
 
 // TestShimUndo_RestampsAtWhatTheShimRanBefore is the heart of the sync
-// rollback: a shim ghpm re-pointed (or destroyed on the way to re-pointing)
+// rollback: a shim gitbin re-pointed (or destroyed on the way to re-pointing)
 // goes back to the target it named when the undo was recorded.
 func TestShimUndo_RestampsAtWhatTheShimRanBefore(t *testing.T) {
 	withHome(t)
@@ -246,12 +246,12 @@ func TestFontUndo_RemovesRenamedFontBeforeRestoring(t *testing.T) {
 }
 
 // TestSyncBinShims_RollbackRestoresShimAfterFailedCreate is the regression for
-// the reported Windows bug: `ghpm up` from inside pwsh found a pwsh update,
-// could not restamp ~/.ghpm/bin/pwsh.exe because the running shell held it,
+// the reported Windows bug: `gitbin up` from inside pwsh found a pwsh update,
+// could not restamp ~/.gitbin/bin/pwsh.exe because the running shell held it,
 // and the run still advanced the manifest to the new version while dropping
 // the shim it had failed to re-point — leaving a manifest that named a version
-// not on disk and had forgotten a shim that was, invisible to `ghpm ls` and an
-// orphan to `ghpm tidy`. The shim work must journal enough to put the package
+// not on disk and had forgotten a shim that was, invisible to `gitbin ls` and an
+// orphan to `gitbin tidy`. The shim work must journal enough to put the package
 // back before the caller decides not to write the entry at all.
 func TestSyncBinShims_RollbackRestoresShimAfterFailedCreate(t *testing.T) {
 	withHome(t)

@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/shim"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/shim"
 )
 
 func newRemoveCmd() *cobra.Command {
@@ -70,11 +70,11 @@ func runRemove(cmd *cobra.Command, args []string) error {
 	var rows [][]string
 	for _, t := range targets {
 		baseName, _, _ := config.ParseVersionSuffix(t.key)
-		repo := manifest.Sources[baseName]
-		rows = append(rows, []string{t.key, t.pkg.Version, t.pkg.Pin, repo, strings.Join(t.pkg.Assets, ", ")})
+		source := manifest.Sources[baseName]
+		rows = append(rows, []string{t.key, t.pkg.Version, t.pkg.Pin, source, strings.Join(t.pkg.Assets, ", ")})
 	}
 	colors := []func(string) string{nil, colorfn(cfg, "info"), nil, nil, nil}
-	if !gate([]string{"name", "version", "pin", "uri", "assets"}, rows, colors, fmt.Sprintf("uninstall %d package(s)", len(targets))) {
+	if !gate([]string{"name", "version", "pin", "source", "assets"}, rows, colors, fmt.Sprintf("uninstall %d package(s)", len(targets))) {
 		return nil
 	}
 

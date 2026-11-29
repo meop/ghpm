@@ -1,4 +1,4 @@
-module github.com/meop/ghpm
+module github.com/meop/gitbin
 
 go 1.27.0
 

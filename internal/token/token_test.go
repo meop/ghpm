@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/token"
+	"github.com/meop/gitbin/internal/token"
 )
 
 func withHome(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("GHPM_TEST_HOME", dir)
+	t.Setenv("GITBIN_TEST_HOME", dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 	for _, name := range []string{"GH_HOST", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN"} {
@@ -96,7 +96,7 @@ func TestSave_OwnerOnlyByRename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(home, ".ghpm", "token", "gitlab.example.org"); path != want {
+	if want := filepath.Join(home, ".gitbin", "token", "gitlab.example.org"); path != want {
 		t.Errorf("path %q, want %q", path, want)
 	}
 	if data, _ := os.ReadFile(path); string(data) != "s3cret\n" {
@@ -158,10 +158,10 @@ func TestHostNamesAFile(t *testing.T) {
 	}
 }
 
-// an older ghpm's single token file is not read or moved: it is in the way, and the error says so
+// an older gitbin's single token file is not read or moved: it is in the way, and the error says so
 func TestSave_AnOlderSingleFileIsNotMigrated(t *testing.T) {
 	home := withHome(t)
-	legacy := filepath.Join(home, ".ghpm", "token")
+	legacy := filepath.Join(home, ".gitbin", "token")
 	if err := os.MkdirAll(filepath.Dir(legacy), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestSave_AnOlderSingleFileIsNotMigrated(t *testing.T) {
 	if hosts, err := token.Hosts(); err != nil || len(hosts) != 0 {
 		t.Errorf("%v, %v", hosts, err)
 	}
-	if _, err := token.Save("github.com", "new"); err == nil || !strings.Contains(err.Error(), "older ghpm") {
+	if _, err := token.Save("github.com", "new"); err == nil || !strings.Contains(err.Error(), "older gitbin") {
 		t.Errorf("%v", err)
 	}
 	if data, _ := os.ReadFile(legacy); string(data) != "old-token\n" {

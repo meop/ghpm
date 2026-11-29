@@ -13,14 +13,14 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/meop/ghpm/internal/asset"
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/gh"
-	"github.com/meop/ghpm/internal/gitlab"
-	"github.com/meop/ghpm/internal/parallel"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/resolve"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/asset"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/gh"
+	"github.com/meop/gitbin/internal/gitlab"
+	"github.com/meop/gitbin/internal/parallel"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/resolve"
+	"github.com/meop/gitbin/internal/store"
 	"github.com/meop/golie/ui"
 )
 
@@ -28,35 +28,35 @@ var skipHashCheck bool
 
 const msgAllUpToDate = "all packages are up to date"
 
-const msgGhpmUpToDate = "ghpm is up to date"
+const msgGitbinUpToDate = "gitbin is up to date"
 
-// msgItself is why add, sync and remove fail a package named ghpm, each of
+// msgItself is why add, sync and remove fail a package named gitbin, each of
 // its own verb: it is never one of its own installed packages, wherever it
 // runs from. What leaves the install alone is not refused: info and download
-// only read ghpm's releases, and upgrade is the one command about ghpm.
+// only read gitbin's releases, and upgrade is the one command about gitbin.
 const msgItself = "cannot %s itself"
 
-// isItself says whether arg names ghpm, pinned or not.
+// isItself says whether arg names gitbin, pinned or not.
 func isItself(arg string) bool {
 	name, _, _ := config.ParseVersionSuffix(arg)
-	return name == binGhpm
+	return name == binGitbin
 }
 
-// refuseItself fails ghpm as a package of op and returns what the closing
+// refuseItself fails gitbin as a package of op and returns what the closing
 // table is owed for it. Named beside other packages, that is a failed item
 // like any other, and the rest go on. Named alone, it is nothing: the line
 // just printed is the whole run, and a table under it would only say it again.
 func refuseItself(cfg *config.Settings, op string, alone bool) []failedItem {
 	reason := fmt.Sprintf(msgItself, op)
-	printFail(cfg, "%s: %s", binGhpm, reason)
+	printFail(cfg, "%s: %s", binGitbin, reason)
 	if alone {
 		return nil
 	}
-	return []failedItem{{name: binGhpm, reason: reason}}
+	return []failedItem{{name: binGitbin, reason: reason}}
 }
 
 // msgCannotUpgradeItself is msgItself for upgrade, which is refused only of a
-// ghpm its installer did not place, and so says why: the path it runs from
+// gitbin its installer did not place, and so says why: the path it runs from
 // is what says who does upgrade it.
 const msgCannotUpgradeItself = "%s: cannot upgrade itself, running from %s"
 
@@ -284,10 +284,10 @@ func withChecksums(ctx context.Context, client provider.Provider, source string,
 	return out, nil
 }
 
-// addForceFlag is the one way a shim replaces a file in the bin directory that ghpm did not stamp: add, sync and renew
-// all redo only ghpm's own work without it.
+// addForceFlag is the one way a shim replaces a file in the bin directory that gitbin did not stamp: add, sync and renew
+// all redo only gitbin's own work without it.
 func addForceFlag(cmd *cobra.Command) {
-	cmd.Flags().BoolP("force", "f", false, "Replace a file in the bin directory that is not a ghpm shim")
+	cmd.Flags().BoolP("force", "f", false, "Replace a file in the bin directory that is not a gitbin shim")
 }
 
 func addNameFormatFlags(cmd *cobra.Command) {

@@ -10,11 +10,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/meop/ghpm/internal/asset"
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/parallel"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/shim"
+	"github.com/meop/gitbin/internal/asset"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/parallel"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/shim"
 	"github.com/meop/golie/manifest"
 )
 
@@ -101,7 +101,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	for _, arg := range args {
 		pkgName, ver, pinned := config.ParseVersionSuffix(arg)
 
-		if pkgName == binGhpm {
+		if pkgName == binGitbin {
 			hadErrors = true
 			failedItems = append(failedItems, refuseItself(cfg, "add", len(args) == 1)...)
 			continue
@@ -116,7 +116,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		// an alias is another way to say a name, never another name to install under
 		pkgName = pick.name
 		source := pick.source
-		if pkgName == binGhpm {
+		if pkgName == binGitbin {
 			hadErrors = true
 			failedItems = append(failedItems, refuseItself(cfg, "add", len(args) == 1)...)
 			continue
@@ -124,7 +124,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 		partialJob := installJob{name: pkgName, version: ver, pinned: pinned}
 		if entry, exists := manifest.Extracts[partialJob.key()]; exists {
-			print("%s: already added → %s, [ghpm renew] puts a fresh copy back", pkgName, entry.Version)
+			print("%s: already added → %s, [gitbin renew] puts a fresh copy back", pkgName, entry.Version)
 			continue
 		}
 		if !pinned {
@@ -163,7 +163,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	for _, r := range resolved {
 		introRows = append(introRows, []string{r.job.key(), config.NormalizeVersion(r.release.TagName), r.job.pin(), r.job.source})
 	}
-	if !gate([]string{"name", "version", "pin", "uri"}, introRows, []func(string) string{nil, colorfn(cfg, "new"), nil, nil}, fmt.Sprintf("add %d package(s)", len(resolved))) {
+	if !gate([]string{"name", "version", "pin", "source"}, introRows, []func(string) string{nil, colorfn(cfg, "new"), nil, nil}, fmt.Sprintf("add %d package(s)", len(resolved))) {
 		return nil
 	}
 

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/provider"
 	"github.com/meop/golie/ui"
 )
 
@@ -34,7 +34,7 @@ func TestHasRecognizedExt(t *testing.T) {
 		// bare names with no extension at all — real shfmt/jq release shape
 		{"shfmt_v3.13.1_linux_amd64", false},
 		{"jq-linux-amd64", false},
-		// nothing ghpm knows how to unpack or run directly
+		// nothing gitbin knows how to unpack or run directly
 		{"tool-linux-amd64.tar.Z", false},  // legacy Unix compress: not decoded
 		{"tool-linux-amd64.tar.lz", false}, // lzip: not decoded
 		{"fzf-0.56.0-linux_amd64.tar.gz.sha256", false},
@@ -214,7 +214,7 @@ func TestScoreAsset_PlatformDetection(t *testing.T) {
 		{"tool-bin-win64-cuda.zip", false, false},
 		// "lin" must not match inside "kotlin"/"berlin".
 		{"tool-kotlin-plugin-amd64.tar.gz", false, true},
-		// llama.cpp names its Linux builds "ubuntu", which ghpm has no alias
+		// llama.cpp names its Linux builds "ubuntu", which gitbin has no alias
 		// for — osNames intentionally doesn't enumerate distros.
 		{"llama-b1-bin-ubuntu-x64.tar.gz", false, true},
 	}
@@ -234,16 +234,16 @@ func TestScoreAsset_PlatformDetection(t *testing.T) {
 
 func TestMatchByHint_SameVersion(t *testing.T) {
 	candidates := []provider.Asset{
-		{Name: "ghpm-0.1.7-darwin-amd64.tar.gz", Size: 100},
-		{Name: "ghpm-0.1.7-linux-amd64.tar.gz", Size: 100},
-		{Name: "ghpm-0.1.7-windows-amd64.zip", Size: 100},
+		{Name: "gitbin-0.1.7-darwin-amd64.tar.gz", Size: 100},
+		{Name: "gitbin-0.1.7-linux-amd64.tar.gz", Size: 100},
+		{Name: "gitbin-0.1.7-windows-amd64.zip", Size: 100},
 	}
-	chosen, ok := matchByHint(candidates, "ghpm-0.1.6-darwin-amd64.tar.gz", "0.1.7")
+	chosen, ok := matchByHint(candidates, "gitbin-0.1.6-darwin-amd64.tar.gz", "0.1.7")
 	if !ok {
 		t.Fatal("expected match")
 	}
-	if chosen.Name != "ghpm-0.1.7-darwin-amd64.tar.gz" {
-		t.Errorf("got %q, want ghpm-0.1.7-darwin-amd64.tar.gz", chosen.Name)
+	if chosen.Name != "gitbin-0.1.7-darwin-amd64.tar.gz" {
+		t.Errorf("got %q, want gitbin-0.1.7-darwin-amd64.tar.gz", chosen.Name)
 	}
 }
 
@@ -327,9 +327,9 @@ func TestMatchByHint_TokenOrderIndependent(t *testing.T) {
 
 func TestMatchByHint_DifferentStructure(t *testing.T) {
 	candidates := []provider.Asset{
-		{Name: "ghpm-0.1.7-darwin-amd64-something.tar.gz", Size: 100},
+		{Name: "gitbin-0.1.7-darwin-amd64-something.tar.gz", Size: 100},
 	}
-	_, ok := matchByHint(candidates, "ghpm-0.1.6-darwin-amd64.tar.gz", "0.1.7")
+	_, ok := matchByHint(candidates, "gitbin-0.1.6-darwin-amd64.tar.gz", "0.1.7")
 	if ok {
 		t.Error("expected no match when structure differs")
 	}
@@ -620,7 +620,7 @@ func TestSelectAssetAuto_WrongPlatformIsNotNothingScored(t *testing.T) {
 // TestSelectAssetAuto_NothingScoredReturnsError guards against dumping an
 // entire release's asset list (a monorepo release can ship 150+) on the user
 // when not one of them scored any signal at all — pkgName didn't match, and
-// nothing suggests a platform, archive, or binary either. That's ghpm's
+// nothing suggests a platform, archive, or binary either. That's gitbin's
 // heuristics coming up empty, not a real choice for the user to make, so it
 // reports the same "no compatible assets" error as an empty release instead.
 func TestSelectAssetAuto_NothingScoredReturnsError(t *testing.T) {

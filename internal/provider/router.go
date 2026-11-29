@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/gitbin/internal/config"
 )
 
 // Router is the Provider the commands use: it sends each call to the provider

@@ -12,7 +12,7 @@ func TestLoadManifestMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m.Sources == nil {
-		t.Error("expected non-nil repos map")
+		t.Error("expected non-nil sources map")
 	}
 	if m.Extracts == nil {
 		t.Error("expected non-nil installs map")

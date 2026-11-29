@@ -11,9 +11,9 @@ import (
 
 	"github.com/meop/golie/ui"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/fakegh"
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/fakegh"
+	"github.com/meop/gitbin/internal/provider"
 )
 
 // toolArchive is a release archive for this platform holding one executable,

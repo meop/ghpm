@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/provider"
 )
 
 // pointered serves a project whose latest release has only nightly-tag.txt,

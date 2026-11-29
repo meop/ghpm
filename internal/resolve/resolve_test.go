@@ -11,13 +11,13 @@ import (
 
 	"github.com/meop/golie/manifest"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/fakegh"
-	"github.com/meop/ghpm/internal/fakegitlab"
-	"github.com/meop/ghpm/internal/gh"
-	"github.com/meop/ghpm/internal/gitlab"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/resolve"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/fakegh"
+	"github.com/meop/gitbin/internal/fakegitlab"
+	"github.com/meop/gitbin/internal/gh"
+	"github.com/meop/gitbin/internal/gitlab"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/resolve"
 )
 
 // env is a resolver over a fake GitHub (github.com and Enterprise hosts on it)
@@ -35,7 +35,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("GHPM_TEST_HOME", dir)
+	t.Setenv("GITBIN_TEST_HOME", dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "AppData", "Local"))

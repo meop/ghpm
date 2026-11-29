@@ -8,13 +8,13 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/store"
 )
 
 func withHome(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("GHPM_TEST_HOME", dir)
+	t.Setenv("GITBIN_TEST_HOME", dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "AppData", "Local"))

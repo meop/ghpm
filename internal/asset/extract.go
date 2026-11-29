@@ -65,7 +65,7 @@ func classify(lower string) (codec string, isTar bool) {
 
 // decompress wraps r for the given codec ("" passes r through unchanged),
 // returning a close func for codecs that need one. The one place every
-// compression format ghpm supports is implemented, shared by the tar and the
+// compression format gitbin supports is implemented, shared by the tar and the
 // bare (single-file) extraction path alike.
 func decompress(codec string, r io.Reader) (io.Reader, func() error, error) {
 	switch codec {

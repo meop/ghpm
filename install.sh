@@ -1,9 +1,9 @@
 #!/usr/bin/env sh
 set -e
 
-GHPM_REPO='meop/ghpm'
-GHPM_BIN="$HOME/.ghpm/bin"
-RELEASES="https://github.com/$GHPM_REPO/releases"
+GITBIN_REPO='meop/gitbin'
+GITBIN_BIN="$HOME/.gitbin/bin"
+RELEASES="https://github.com/$GITBIN_REPO/releases"
 
 ARCH=$(uname -m)
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
@@ -34,7 +34,7 @@ sha256_of() {
 }
 
 # the newest release is where the release page's "latest" address redirects to
-echo "Fetching latest ghpm release: github.com/$GHPM_REPO"
+echo "Fetching latest gitbin release: github.com/$GITBIN_REPO"
 TAG=$(fetch --output /dev/null --write-out '%{url_effective}' --url "$RELEASES/latest")
 TAG=${TAG##*/}
 case "$TAG" in
@@ -43,7 +43,7 @@ case "$TAG" in
 esac
 echo "  version: $TAG"
 
-ASSET="ghpm-${TAG#v}-${OS}-${ARCH_GO}.tar.gz"
+ASSET="gitbin-${TAG#v}-${OS}-${ARCH_GO}.tar.gz"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -63,14 +63,14 @@ if [ -z "$WANT" ] || [ "$WANT" != "$GOT" ]; then
 fi
 
 tar -xzf "$TMP/$ASSET" -C "$TMP"
-if [ ! -f "$TMP/ghpm" ]; then
-  echo "  ghpm not found in $ASSET" >&2
+if [ ! -f "$TMP/gitbin" ]; then
+  echo "  gitbin not found in $ASSET" >&2
   exit 1
 fi
-mkdir -p "$GHPM_BIN"
-mv "$TMP/ghpm" "$GHPM_BIN/ghpm"
-chmod +x "$GHPM_BIN/ghpm"
-echo "  installed $GHPM_BIN/ghpm"
+mkdir -p "$GITBIN_BIN"
+mv "$TMP/gitbin" "$GITBIN_BIN/gitbin"
+chmod +x "$GITBIN_BIN/gitbin"
+echo "  installed $GITBIN_BIN/gitbin"
 
 echo ''
-echo 'Refer to the project README for how to activate ghpm in your shell.'
+echo 'Refer to the project README for how to activate gitbin in your shell.'

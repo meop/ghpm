@@ -1,9 +1,9 @@
-// Package token is where ghpm keeps and finds the token for each host. A token
+// Package token is where gitbin keeps and finds the token for each host. A token
 // is optional: public releases install without one, and a token lifts a host's
 // rate limits.
 //
 // A host's token is the first of its environment variables that is set, else
-// the file `ghpm auth login` kept for it in <state>/token/<host>, owner-only
+// the file `gitbin auth login` kept for it in <state>/token/<host>, owner-only
 // and written by rename. Each variable names the hosts it is for, and no token
 // is ever tried on another host.
 package token
@@ -16,7 +16,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/store"
 )
 
 // The providers' names, as the manifest and the registry spell them.
@@ -34,7 +34,7 @@ type Source struct {
 
 func (s Source) String() string { return s.Name }
 
-// FromEnv reports whether the token is an environment variable's, which ghpm
+// FromEnv reports whether the token is an environment variable's, which gitbin
 // does not rewrite.
 func (s Source) FromEnv() bool { return s.Name != "" && !s.File }
 
@@ -120,7 +120,7 @@ func Save(host, tok string) (string, error) {
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		if fi, serr := os.Lstat(filepath.Dir(path)); serr == nil && !fi.IsDir() {
-			return "", fmt.Errorf("%w: a file where the token directory goes, which an older ghpm kept its one token in; remove it and log in again", err)
+			return "", fmt.Errorf("%w: a file where the token directory goes, which an older gitbin kept its one token in; remove it and log in again", err)
 		}
 		return "", err
 	}

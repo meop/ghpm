@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/faketool"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/faketool"
+	"github.com/meop/gitbin/internal/store"
 )
 
 func stampedBody(target string) []byte {
@@ -22,7 +22,7 @@ func stampedBody(target string) []byte {
 func withHome(t *testing.T) string {
 	t.Helper()
 	tmp := t.TempDir()
-	t.Setenv("GHPM_TEST_HOME", tmp)
+	t.Setenv("GITBIN_TEST_HOME", tmp)
 	t.Setenv("HOME", tmp)
 	t.Setenv("USERPROFILE", tmp)
 	t.Setenv("LOCALAPPDATA", filepath.Join(tmp, "AppData", "Local"))
@@ -62,7 +62,7 @@ func TestCreate_InvokesMalletWithPaths(t *testing.T) {
 	got := strings.TrimSpace(string(data))
 
 	wantSource := srcBin
-	wantTarget := filepath.Join(home, ".ghpm", "bin", golie.ExeName("fzf"))
+	wantTarget := filepath.Join(home, ".gitbin", "bin", golie.ExeName("fzf"))
 	if !strings.Contains(got, wantSource) {
 		t.Errorf("args %q missing source path %q", got, wantSource)
 	}
@@ -85,7 +85,7 @@ func TestCreate_MalletMissing(t *testing.T) {
 
 func TestRemove_RemovesShim(t *testing.T) {
 	home := withHome(t)
-	binDir := filepath.Join(home, ".ghpm", "bin")
+	binDir := filepath.Join(home, ".gitbin", "bin")
 	if err := os.MkdirAll(binDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestRemove_Idempotent(t *testing.T) {
 	}
 }
 
-// writeFakeShim stamps what IsShim looks for: a source path inside ghpm's
+// writeFakeShim stamps what IsShim looks for: a source path inside gitbin's
 // extract dir.
 func writeFakeShim(t *testing.T, path string) {
 	t.Helper()
@@ -123,7 +123,7 @@ func writeFakeShim(t *testing.T, path string) {
 
 func TestIsShim_OnlyOurOwn(t *testing.T) {
 	home := withHome(t)
-	binDir := filepath.Join(home, ".ghpm", "bin")
+	binDir := filepath.Join(home, ".gitbin", "bin")
 	if err := os.MkdirAll(binDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestIsShim_OnlyOurOwn(t *testing.T) {
 	ours := filepath.Join(binDir, "fzf")
 	writeFakeShim(t, ours)
 	if !IsShim(ours) {
-		t.Error("a shim ghpm stamped should be recognized")
+		t.Error("a shim gitbin stamped should be recognized")
 	}
 
 	theirs := filepath.Join(binDir, "someone-elses")
@@ -139,22 +139,22 @@ func TestIsShim_OnlyOurOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if IsShim(theirs) {
-		t.Error("a binary ghpm did not stamp must not be claimed")
+		t.Error("a binary gitbin did not stamp must not be claimed")
 	}
 
-	// a wedge shim pointing somewhere else is not ghpm's to touch either
+	// a wedge shim pointing somewhere else is not gitbin's to touch either
 	elsewhere := filepath.Join(binDir, "elsewhere")
 	if err := os.WriteFile(elsewhere, stampedBody("/opt/other/bin/tool"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	if IsShim(elsewhere) {
-		t.Error("a shim pointing outside ghpm's extract dir must not be claimed")
+		t.Error("a shim pointing outside gitbin's extract dir must not be claimed")
 	}
 }
 
 func TestRemove_LeavesForeignBinaryAlone(t *testing.T) {
 	home := withHome(t)
-	binDir := filepath.Join(home, ".ghpm", "bin")
+	binDir := filepath.Join(home, ".gitbin", "bin")
 	if err := os.MkdirAll(binDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -167,13 +167,13 @@ func TestRemove_LeavesForeignBinaryAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(theirs); err != nil {
-		t.Error("removing a package took a binary ghpm never installed")
+		t.Error("removing a package took a binary gitbin never installed")
 	}
 }
 
 func TestCreate_RefusesToReplaceForeignBinaryWithoutForce(t *testing.T) {
 	home := withHome(t)
-	binDir := filepath.Join(home, ".ghpm", "bin")
+	binDir := filepath.Join(home, ".gitbin", "bin")
 	if err := os.MkdirAll(binDir, 0755); err != nil {
 		t.Fatal(err)
 	}

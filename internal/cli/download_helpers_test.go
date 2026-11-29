@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/provider"
 	"github.com/meop/golie/ui"
 )
 

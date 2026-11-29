@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meop/ghpm/internal/httpc"
+	"github.com/meop/gitbin/internal/httpc"
 )
 
 func TestResetTime(t *testing.T) {
@@ -40,7 +40,7 @@ func TestStatusError(t *testing.T) {
 	if !errors.As(err, &rl) || !errors.Is(err, httpc.ErrRateLimited) || rl.Reset.Unix() != reset.Unix() {
 		t.Fatalf("%v", err)
 	}
-	if !strings.Contains(err.Error(), "ghpm auth login gitlab.com") {
+	if !strings.Contains(err.Error(), "gitbin auth login gitlab.com") {
 		t.Errorf("an anonymous host is told of a token: %v", err)
 	}
 	if err := httpc.StatusError("gitlab.com", true, 429, h, "/x", ""); strings.Contains(err.Error(), "auth login") {

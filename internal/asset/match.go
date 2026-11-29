@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/provider"
 	"github.com/meop/golie/ui"
 	"github.com/meop/golie/vers"
 )
@@ -67,7 +67,7 @@ func toolMentioned(lower, pref string) bool {
 	return false
 }
 
-// extValues is every archive/compression suffix ghpm recognizes, in
+// extValues is every archive/compression suffix gitbin recognizes, in
 // unix-preference order: tar formats first (native there), 7z/zip last
 // (native on Windows instead — see extPrefs).
 var extValues = []string{
@@ -849,7 +849,7 @@ func multisetDiff(a, b []string) (leftoverA, leftoverB []string) {
 // embedded version is actually newVersion, the release being resolved. A
 // differing number that *isn't* the release's own version is a packaging
 // inconsistency (the asset wasn't bumped to match its release), not a bump
-// ghpm should paper over by guessing.
+// gitbin should paper over by guessing.
 func isVersionBump(oldTok, newTok, newVersion string) bool {
 	oldJunkA, oldVer, oldJunkB, ok := vers.SplitJunk(oldTok)
 	if !ok {

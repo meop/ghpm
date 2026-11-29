@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/provider"
 )
 
 const (

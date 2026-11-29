@@ -8,9 +8,9 @@ import (
 
 	"github.com/meop/golie/manifest"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/fakegh"
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/fakegh"
+	"github.com/meop/gitbin/internal/provider"
 )
 
 // stubProvider is a Provider that answers nothing; a test embeds it and

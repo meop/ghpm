@@ -4,9 +4,9 @@ param()
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$GhpmRepo = 'meop/ghpm'
-$GhpmBin = "$env:USERPROFILE\.ghpm\bin"
-$Releases = "https://github.com/$GhpmRepo/releases"
+$GitbinRepo = 'meop/gitbin'
+$GitbinBin = "$env:USERPROFILE\.gitbin\bin"
+$Releases = "https://github.com/$GitbinRepo/releases"
 
 $IsArm64 = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -eq `
   [System.Runtime.InteropServices.Architecture]::Arm64
@@ -15,7 +15,7 @@ $GoArch = if ($IsArm64) { 'arm64' } else { 'amd64' }
 # every request is a plain page or release download: no GitHub API, so no rate
 # limit and no token. the newest release is where the release page's "latest"
 # address redirects to
-Write-Host "Fetching latest ghpm release: github.com/$GhpmRepo"
+Write-Host "Fetching latest gitbin release: github.com/$GitbinRepo"
 $latest = Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Method Head -Uri "$Releases/latest"
 $resolved = if ($latest.BaseResponse.ResponseUri) { $latest.BaseResponse.ResponseUri } else { $latest.BaseResponse.RequestMessage.RequestUri }
 $Tag = ([string]$resolved).TrimEnd('/').Split('/')[-1]
@@ -25,7 +25,7 @@ if ($Tag -notmatch '^v\d') {
 }
 Write-Host "  version: $Tag"
 
-$Asset = "ghpm-$($Tag.TrimStart('v'))-windows-$GoArch.zip"
+$Asset = "gitbin-$($Tag.TrimStart('v'))-windows-$GoArch.zip"
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ([System.IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
@@ -43,17 +43,17 @@ try {
   }
 
   Expand-Archive "$tmp\$Asset" -DestinationPath "$tmp\unpacked" -Force
-  $exe = Get-ChildItem "$tmp\unpacked" -Recurse -Filter 'ghpm.exe' | Select-Object -First 1
+  $exe = Get-ChildItem "$tmp\unpacked" -Recurse -Filter 'gitbin.exe' | Select-Object -First 1
   if (-not $exe) {
-    Write-Error "ghpm.exe not found in $Asset"
+    Write-Error "gitbin.exe not found in $Asset"
     exit 1
   }
-  New-Item -ItemType Directory -Path $GhpmBin -Force | Out-Null
-  Copy-Item $exe.FullName "$GhpmBin\ghpm.exe" -Force
-  Write-Host "  installed $GhpmBin\ghpm.exe"
+  New-Item -ItemType Directory -Path $GitbinBin -Force | Out-Null
+  Copy-Item $exe.FullName "$GitbinBin\gitbin.exe" -Force
+  Write-Host "  installed $GitbinBin\gitbin.exe"
 } finally {
   Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host ''
-Write-Host 'Refer to the project README for how to activate ghpm in your shell.'
+Write-Host 'Refer to the project README for how to activate gitbin in your shell.'

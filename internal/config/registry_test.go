@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/meop/ghpm/internal/fakegh"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/fakegh"
+	"github.com/meop/gitbin/internal/store"
 )
 
 func writeRegistryFile(t *testing.T, dir, name, content string) {
@@ -405,7 +405,7 @@ func TestSettings_RegistrySources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Sources(); !slices.Equal(got, []string{"github.com/meop/ghpm-config"}) {
+	if got := s.Sources(); !slices.Equal(got, []string{"github.com/meop/gitbin-config"}) {
 		t.Errorf("default sources = %v", got)
 	}
 	dir, _ := store.Dir()
@@ -433,7 +433,7 @@ func TestSettings_RegistrySources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Sources(); !slices.Equal(got, []string{"github.com/meop/ghpm-config"}) {
+	if got := s.Sources(); !slices.Equal(got, []string{"github.com/meop/gitbin-config"}) {
 		t.Errorf("repo_sources was read: %v", got)
 	}
 	if _, err := LoadSettings(); err != nil {

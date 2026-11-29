@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/provider"
 )
 
 func TestSplitSource(t *testing.T) {

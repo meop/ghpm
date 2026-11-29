@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/gitbin/internal/config"
 )
 
 var longNames, shortNames bool
@@ -63,6 +63,6 @@ func runList(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	colors := []func(string) string{nil, colorfn(cfg, "info"), nil, nil, nil, nil}
-	printTable([]string{"name", "version", "pin", "uri", "type", "target"}, tableRows, colors)
+	printTable([]string{"name", "version", "pin", "source", "type", "target"}, tableRows, colors)
 	return nil
 }

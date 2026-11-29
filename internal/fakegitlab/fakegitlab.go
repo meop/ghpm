@@ -1,6 +1,6 @@
 // Package fakegitlab is a GitLab API a test stands up in place of the real one:
 // projects' releases, each with links to assets served from the same server,
-// answered from what the test puts in it. New points ghpm's GitLab provider at
+// answered from what the test puts in it. New points gitbin's GitLab provider at
 // it for the rest of the test; the server answers as gitlab.com, and Host gives
 // a self-managed instance on the same server, kept apart. A server takes the
 // requests of a public project with no token, and a token only as a Bearer.
@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meop/ghpm/internal/gitlab"
+	"github.com/meop/gitbin/internal/gitlab"
 )
 
 // Token is the token the fake takes; any other is turned away with a 401.
@@ -83,7 +83,7 @@ type Server struct {
 	hosts map[string]*Server
 }
 
-// New starts a fake GitLab for this test, as gitlab.com, and points ghpm's
+// New starts a fake GitLab for this test, as gitlab.com, and points gitbin's
 // GitLab provider at it. No token is set in the environment; the server takes
 // the token in Token and answers a request with none.
 func New(t *testing.T) *Server {

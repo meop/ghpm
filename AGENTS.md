@@ -5,7 +5,7 @@
 Run all five — do not skip any:
 
 ```sh
-go build -o ghpm ./cmd/ghpm
+go build -o gitbin ./cmd/gitbin
 go test ./...
 gofmt -w .
 dprint fmt
@@ -14,23 +14,23 @@ golangci-lint run ./...
 
 `dprint fmt` formats the markdown, with the settings in `dprint.json`; CI runs `dprint check`.
 
-Tests that access ghpm state must call the package's `withHome(t)` helper. That helper sets `GHPM_TEST_HOME` and the
+Tests that access gitbin state must call the package's `withHome(t)` helper. That helper sets `GITBIN_TEST_HOME` and the
 platform home variables to a fresh temporary directory. The store package deliberately refuses to resolve the real user
-home from a Go test binary when `GHPM_TEST_HOME` is absent. Never weaken or bypass this guard; filesystem and tidy tests
-can delete installed tools, manifests, cached assets, or user fonts if they reach a real profile.
+home from a Go test binary when `GITBIN_TEST_HOME` is absent. Never weaken or bypass this guard; filesystem and tidy
+tests can delete installed tools, manifests, cached assets, or user fonts if they reach a real profile.
 
 On Windows a font is installed by a registry value as well as a file, and the registry is the real user's whatever home
-ghpm was pointed at. The same guard therefore covers it (`fontRegistry`, `font_windows.go`): under a test home the
+gitbin was pointed at. The same guard therefore covers it (`fontRegistry`, `font_windows.go`): under a test home the
 registry is stood in for by a directory there, and a test with no test home can neither register nor unregister a font.
 A test that wants a font to read as installed makes it with `makeFontFile`, which registers it too.
 
-**The tests run on Windows as well as Linux**, in CI and wherever ghpm is developed, so a test must not assume Unix:
+**The tests run on Windows as well as Linux**, in CI and wherever gitbin is developed, so a test must not assume Unix:
 
 - A fake executable (wedge's mallet) is written with `faketool.Write`, never as a `#!/bin/sh` file by hand. Windows only
   runs a real program from an `.exe`, so there the fake is the test binary itself with the script beside it, run through
   Git for Windows' `sh`. A package that calls `faketool.Write` calls `faketool.Main()` first thing in its `TestMain`
   (see any `main_test.go`).
-- A binary or shim is named as it is on disk: `exeName("fzf")`, not `"fzf"`. ghpm's shim names and discovered binary
+- A binary or shim is named as it is on disk: `exeName("fzf")`, not `"fzf"`. gitbin's shim names and discovered binary
   names carry `.exe` on Windows.
 - A path a test expects is built with `filepath`, and a directory the host chooses (the user font dir) is asked for
   rather than spelled.
@@ -58,11 +58,11 @@ steps, or changed output format. README is user-facing; do not document internal
 ## Cross-compile
 
 ```sh
-GOOS=darwin  GOARCH=arm64 go build -o ghpm-darwin-arm64      ./cmd/ghpm
-GOOS=linux   GOARCH=arm64 go build -o ghpm-linux-arm64       ./cmd/ghpm
-GOOS=linux   GOARCH=amd64 go build -o ghpm-linux-amd64       ./cmd/ghpm
-GOOS=windows GOARCH=arm64 go build -o ghpm-windows-arm64.exe ./cmd/ghpm
-GOOS=windows GOARCH=amd64 go build -o ghpm-windows-amd64.exe ./cmd/ghpm
+GOOS=darwin  GOARCH=arm64 go build -o gitbin-darwin-arm64      ./cmd/gitbin
+GOOS=linux   GOARCH=arm64 go build -o gitbin-linux-arm64       ./cmd/gitbin
+GOOS=linux   GOARCH=amd64 go build -o gitbin-linux-amd64       ./cmd/gitbin
+GOOS=windows GOARCH=arm64 go build -o gitbin-windows-arm64.exe ./cmd/gitbin
+GOOS=windows GOARCH=amd64 go build -o gitbin-windows-amd64.exe ./cmd/gitbin
 ```
 
 ## Publishing
@@ -79,7 +79,7 @@ itself enough to publish a real public release within about a minute.
 
 ## Project structure
 
-- `cmd/ghpm/` — entry point
+- `cmd/gitbin/` — entry point
 - `docs/asset-variants.md` — why asset selection orders toolchain variants as it does (`msvc` before `gnu` on Windows,
   `gnu` before `musl` on Linux, `gnullvm` as a `gnu` spelling); update it when `toolPrefs` or `toolSpellings` changes
 - `internal/cli/` — subcommands; `helpers.go` has shared shim-naming and confirm logic; `auth.go` is `auth
@@ -89,11 +89,11 @@ itself enough to publish a real public release within about a minute.
   unknown keys are warned of once on stderr and ignored, `registry_sources`), the registry (`registry.go`: every
   `*.toml` under `registry/`, each with only `pkg` and `host` tables — `[pkg.<name>]` with `source`, `descr` and
   optional `aliases`, `[host."<h>"]` with `provider`; `parseRegistryFile` refuses any other key, a missing `source` or a
-  provider that is not `github`/`gitlab`, since the registry and ghpm change together; `LoadRegistry` merges the files
+  provider that is not `github`/`gitlab`, since the registry and gitbin change together; `LoadRegistry` merges the files
   into a `Registry` — a name's distinct sources in file order, the hosts the files agree on, and a `HostConflict` for
   each host they do not), bare-name resolution (`CanonicalName`, `LookupSources`), the two name-matching primitives
   (`match.go`: `SameName`, `WordStartsWith`), semver, file locking
-- `internal/provider/` — what ghpm asks of a release host, in **full sources** (`github.com/sharkdp/bat`,
+- `internal/provider/` — what gitbin asks of a release host, in **full sources** (`github.com/sharkdp/bat`,
   `gitlab.com/group/subgroup/project`; `SplitSource` gives host and path, a path of two or more components). The
   `Provider` interface and the shared `Release`, `Asset`, `BatchItem` and `BatchResult` types; `ReleaseFor` (the release
   a version asks of a source); the errors a lookup is read by (`ErrNotFound` and `ErrNoMatch` are _absent_, see
@@ -116,7 +116,7 @@ itself enough to publish a real public release within about a minute.
   `HostResult`); `Resolver.Find` is the same for a reading command.
 - `internal/gitlab/` — the GitLab provider, on GitLab's own Go client (`gitlab.com/gitlab-org/api/client-go`): any
   `host/group/.../project` (nested groups; the project id is the escaped path) on `https://<host>/api/v4` (`APIBase`, a
-  var for tests). The client is given ghpm's HTTP client and sends no credentials of its own, with its retries off. A
+  var for tests). The client is given gitbin's HTTP client and sends no credentials of its own, with its retries off. A
   release's assets are its **links** (`release`): a name and a download URL, no size or digest; a name that is not a
   filename, or has no extension where the URL's does, is the URL's last part; image links and repeated names are left
   out. GitLab has no prerelease flag, so `config.IsPrerelease` on the tag decides, and `upcoming_release` ones are
@@ -144,28 +144,28 @@ itself enough to publish a real public release within about a minute.
   REST goes out anonymously. `Host`, `APIHost`, `AuthToken` and `Transport` are always given, so go-gh resolves nothing
   from gh's own files; the `AuthToken` is a stand-in (`standIn`, "anonymous" or a hash of the token) that keeps go-gh
   from resolving one and its cache apart by token, and the real token is sent by the `internal/httpc` transport beneath
-  it. GraphQL answers are cached for `cache_ttl` under `~/.ghpm/cache` (`store.HTTPCacheDir`) by go-gh. A 401 is
-  `ErrAuthFailed` with the token's source named and `ghpm auth login <host>` suggested: there is no prompt and no retry.
-  Asset downloads go through the asset's API URL with `Accept: application/octet-stream`. Errors are `ErrAuthFailed`
-  (401), `*httpc.RateLimitError` (429, or 403 with the limit spent; it unwraps to `ErrRateLimited`), `ErrNotFound`
-  (404), or the status and GitHub's message.
+  it. GraphQL answers are cached for `cache_ttl` under `~/.gitbin/cache` (`store.HTTPCacheDir`) by go-gh. A 401 is
+  `ErrAuthFailed` with the token's source named and `gitbin auth login <host>` suggested: there is no prompt and no
+  retry. Asset downloads go through the asset's API URL with `Accept: application/octet-stream`. Errors are
+  `ErrAuthFailed` (401), `*httpc.RateLimitError` (429, or 403 with the limit spent; it unwraps to `ErrRateLimited`),
+  `ErrNotFound` (404), or the status and GitHub's message.
 - `internal/httpc/` — what both providers share to talk to a host. `NewTransport` is one host's RoundTripper: it refuses
   requests while the host's limit is spent (a **gate**, per host, set by a 429, a rate-limit 403 or any answer with no
   requests remaining and a reset time, and cleared at the reset), sends the token as `Authorization: Bearer` only to the
   API's own authority (host and port; it removes any `Authorization` it was handed), and keeps `GET` answers under
-  `~/.ghpm/cache/etag` to ask again with `If-None-Match`, answering a `304` from the kept body; an answer younger than
+  `~/.gitbin/cache/etag` to ask again with `If-None-Match`, answering a `304` from the kept body; an answer younger than
   the context's `WithTTL` is used without asking, replaying the pagination headers (`X-Next-Page`, `Link`, ...) and the
   ETag it kept with the body, and a download (`Accept: application/octet-stream`) is never kept. `CheckRedirect` strips
   `Authorization` from a redirect to another host and refuses one from https to http. `errors.go`: `ErrRateLimited`,
-  `ErrAuthFailed`, `ErrNotFound`, `RateLimitError` (names the host, the reset time, and `ghpm auth login <host>` when no
-  token was sent), `ResetTime` (`Retry-After`, GitHub's `X-RateLimit-Reset`, GitLab's `RateLimit-Reset`) and
+  `ErrAuthFailed`, `ErrNotFound`, `RateLimitError` (names the host, the reset time, and `gitbin auth login <host>` when
+  no token was sent), `ResetTime` (`Retry-After`, GitHub's `X-RateLimit-Reset`, GitLab's `RateLimit-Reset`) and
   `StatusError`, which both providers read a failed response through.
 - `internal/token/` — a host's token: `Lookup(host, provider)` is the first set environment variable for it (`EnvNames`:
   github.com `GH_TOKEN`, `GITHUB_TOKEN`; gitlab.com `GITLAB_TOKEN`; `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`
   only for the host `GH_HOST` names, as gh scopes them, since a registry or a probe can say any host speaks GitHub's
   API; every other host none; a provider of "" is a host not yet known, which gets either's), else the file
-  `~/.ghpm/token/<host>` (`store.TokenDir`). `Save` writes the file 0600 in a 0700 directory by rename, `Remove`,
-  `Hosts` lists the files. There is no migration of the single `token` file of an older ghpm: it is in the way of the
+  `~/.gitbin/token/<host>` (`store.TokenDir`). `Save` writes the file 0600 in a 0700 directory by rename, `Remove`,
+  `Hosts` lists the files. There is no migration of the single `token` file of an older gitbin: it is in the way of the
   directory, `Save` says so, and `auth login` makes the new one. A host that cannot name a file (separators, a colon) is
   refused.
 - `internal/fakegh/` — a fake GitHub API on `httptest` for tests: releases and assets, repo files and GraphQL, answered
@@ -189,14 +189,14 @@ itself enough to publish a real public release within about a minute.
   is injected via `SetColorResolver`. `Interactive()` gates anything that would otherwise prompt (e.g. the numbered pick
   between several matching hosts) on there being someone to answer — an isatty check on stdin by default, but
   overridable both ways: `SetInput` (tests) forces it true, the root `--non-interactive` flag forces it false. The flag
-  exists because isatty alone can't distinguish a human running ghpm directly from a script shelling out to ghpm from
-  inside its own interactive terminal — the child inherits that tty on stdin either way. `ReadSecret`
+  exists because isatty alone can't distinguish a human running gitbin directly from a script shelling out to gitbin
+  from inside its own interactive terminal — the child inherits that tty on stdin either way. `ReadSecret`
   (`golang.org/x/term`) reads one line without echoing it — for a token
-- `internal/shim/` — where ghpm's shims live and what they may point at (bin, `vendor/wedge`, and the extract dir that
-  marks a shim as ghpm's own); the stamping, and the guard that leaves a foreign file alone, are `golie/shim`
-- `internal/store/` — `~/.ghpm/` path helpers (golie's `layout` for `config.toml` and `cache/`; `RegistryDir` is
-  `registry/<source>/`); `BinDir` is what goes on PATH (ghpm itself plus package shims); `VendorDir` is what ghpm needs
-  to work and deliberately does not — wedge's `mallet` under `vendor/wedge/` (`ShimDir`); `TokenDir`
+- `internal/shim/` — where gitbin's shims live and what they may point at (bin, `vendor/wedge`, and the extract dir that
+  marks a shim as gitbin's own); the stamping, and the guard that leaves a foreign file alone, are `golie/shim`
+- `internal/store/` — `~/.gitbin/` path helpers (golie's `layout` for `config.toml` and `cache/`; `RegistryDir` is
+  `registry/<source>/`); `BinDir` is what goes on PATH (gitbin itself plus package shims); `VendorDir` is what gitbin
+  needs to work and deliberately does not — wedge's `mallet` under `vendor/wedge/` (`ShimDir`); `TokenDir`
   (`internal/token`'s) and `HTTPCacheDir` (`internal/httpc`'s)
 - `internal/faketool/` — test support only: stands a shell script in for a real executable on every platform (see
   **After every code change**), and a local server in for a GitHub release page (`Release`)
@@ -204,20 +204,20 @@ itself enough to publish a real public release within about a minute.
 
 ## golie
 
-What ghpm shares with goup lives in [golie](https://github.com/meop/golie), a separate module: `ui`, `vers` (pins and
-comparison — `internal/config/semver.go` is only ghpm's names for it), `fetch`, `vendored`, `wedge`, `sig`, `shim`,
+What gitbin shares with goup lives in [golie](https://github.com/meop/golie), a separate module: `ui`, `vers` (pins and
+comparison — `internal/config/semver.go` is only gitbin's names for it), `fetch`, `vendored`, `wedge`, `sig`, `shim`,
 `upgrade`, `lock` and `home` — and the backend of a package manager itself: `manifest` (the manifest's format, its keys,
 pin levels and shim names; `config.Manifest` / `config.PackageEntry` are aliases of it), `layout` (the directories under
-`~/.ghpm`, which `internal/store` wraps), `journal` (commit and rollback; `cli/journal.go` keeps only the font undo and
-ghpm's wrappers) and `tidy` (what is broken or orphaned and how it is removed; `cli/tidy.go` keeps the tables, the
+`~/.gitbin`, which `internal/store` wraps), `journal` (commit and rollback; `cli/journal.go` keeps only the font undo
+and gitbin's wrappers) and `tidy` (what is broken or orphaned and how it is removed; `cli/tidy.go` keeps the tables, the
 confirms and the font sweep). goup keeps the same manifest and layout for its one package, so a change to any of these
 is a change to both tools' state on disk. A change to any of those is made there, released there (bump its `VERSION`),
-and taken here with `go get github.com/meop/golie@v<VERSION>`. Anything that is only ghpm's — GitHub's API
-(`internal/ghapi`), asset selection, fonts, the repo registry, the commands and everything they print — stays here.
+and taken here with `go get github.com/meop/golie@v<VERSION>`. Anything that is only gitbin's — GitHub's API
+(`internal/ghapi`), asset selection, fonts, the registry, the commands and everything they print — stays here.
 
 ## Manifest and disk layout
 
-Manifest lives at `~/.ghpm/manifest.json`. Each installed package entry records its pin, resolved version, the ordered
+Manifest lives at `~/.gitbin/manifest.json`. Each installed package entry records its pin, resolved version, the ordered
 list of release `assets` selected, and flat `bin` (shim name → path) and/or `font` (user name → path) maps. A package
 may carry bins, fonts, or both. It also records `bin_declined` / `font_declined` — the discovered artifacts the user did
 **not** select. Selected + declined reconstruct the full set discovered at install time (`PackageEntry.DiscoveredBins` /
@@ -231,7 +231,7 @@ llama.cpp's CUDA build, where the runtime DLLs ship in a separate `cudart-*` ass
 a libs-only asset that contributes no binaries of its own). `assets` is kept so `sync` can re-download and re-overlay
 the same set. Versioned installs use an `@` suffix as the key (`fzf@14`).
 
-Extracted content lives under `~/.ghpm/extract/<key>/<version>/` (the overlaid assets, each without the one dir an
+Extracted content lives under `~/.gitbin/extract/<key>/<version>/` (the overlaid assets, each without the one dir an
 archive wraps itself in), beside `extract/<key>/version`, a pointer file naming that version relative to itself. Shims
 are stamped through it (`extract/<key>/version/<bin>`), so a shim's target and bytes stay the same from release to
 release, and wedge's shim reads the pointer when it runs. An op unpacks into `extract/<key>/.<version>.new`, places it
@@ -239,9 +239,9 @@ release, and wedge's shim reads the pointer when it runs. An op unpacks into `ex
 and moves the version file (`golie/journal.Place`, `Point`); after the commit `golie/tidy.PruneInstall` clears the key's
 dir of everything else, leaving what a running program holds for tidy. A pointer, not a symlink or a junction: Windows
 hides from an elevated process (an administrator's ssh login) a link a user made, and a file reads the same everywhere.
-Downloaded assets are cached under `~/.ghpm/download/`. Shims land in `~/.ghpm/bin/` (which should be on `PATH`).
-Registry files are `~/.ghpm/registry/<source>/*.toml` (pulled) and any `*.toml` the user places under
-`~/.ghpm/registry/`; `ghpm tidy` never touches them.
+Downloaded assets are cached under `~/.gitbin/download/`. Shims land in `~/.gitbin/bin/` (which should be on `PATH`).
+Registry files are `~/.gitbin/registry/<source>/*.toml` (pulled) and any `*.toml` the user places under
+`~/.gitbin/registry/`; `gitbin tidy` never touches them.
 
 ## Key flows
 
@@ -278,18 +278,18 @@ shim removal, font install and font uninstall is paired at the moment it happens
 extraction being the placing of the new version and the move of the version file, whose undos remove it and point back.
 A shim's undo re-stamps it at the target it named when the undo was recorded, read from the shim itself. Succeed and the
 entry is written; fail anywhere and the journal is rolled back newest-first and the entry left exactly as it was, so
-`~/.ghpm` matches the manifest either way and the next run retries an untouched package rather than believing itself
+`~/.gitbin` matches the manifest either way and the next run retries an untouched package rather than believing itself
 done. Two ordering rules make this work and must not be relaxed: an undo is recorded _before_ the mutation it reverses
 (`shim.Create` and `installFont` both clear the destination first, so a step that fails can already have destroyed what
 it was replacing), and the version the version file left is deleted only _after_ the commit (every undo restores from
 it); one a running binary keeps from deletion is left for tidy. Rollback deliberately runs past its own failures — the
 step that resists undoing is usually the locked file that failed the op — and reports each one as a warning rather than
-stranding the steps recorded before it. The bug this replaced: `ghpm up` run from inside pwsh found a pwsh update, could
-not restamp `bin/pwsh.exe` because the running shell held it, and _still_ wrote the new version and asset list while
-dropping the shim it had failed to re-point — a manifest naming a version that was not on disk, having forgotten a shim
-that was, so the package vanished from `ghpm ls`, looked up to date to the next `ghpm up`, and read as an orphan to
-`ghpm tidy`. `remove` and `tidy` destroy rather than replace, so they have nothing to roll back; they get the same
-guarantee from ordering plus a strict commit instead (below).
+stranding the steps recorded before it. The bug this replaced: `gitbin up` run from inside pwsh found a pwsh update,
+could not restamp `bin/pwsh.exe` because the running shell held it, and _still_ wrote the new version and asset list
+while dropping the shim it had failed to re-point — a manifest naming a version that was not on disk, having forgotten a
+shim that was, so the package vanished from `gitbin ls`, looked up to date to the next `gitbin up`, and read as an
+orphan to `gitbin tidy`. `remove` and `tidy` destroy rather than replace, so they have nothing to roll back; they get
+the same guarantee from ordering plus a strict commit instead (below).
 
 **Asset selection** (`internal/asset/`) scores release assets by platform/arch/extension and auto-picks when
 unambiguous; otherwise prompts (multi-select — a package may pull several assets to overlay). Nothing is filtered out by
@@ -324,8 +324,8 @@ sibling with a better-spelled arch alias (`amd64` vs `x86_64`) outscore and comp
 list — worse than a tie, since the real binary would never even appear as a choice. If every candidate scores exactly 0
 — pkgName didn't match and nothing suggests a platform, archive, or binary either — `SelectAssetAuto` returns
 `ErrNoCompatibleAsset` (same as an empty release) instead of dumping the whole asset list on the user; a monorepo
-release can ship 150+ assets, and a wall of undifferentiated names isn't a real choice, it's ghpm's heuristics coming up
-empty. Everything else is a tie-break, never a bucket decision: **`other`** (`scoreAsset`'s `extra` field) counts
+release can ship 150+ assets, and a wall of undifferentiated names isn't a real choice, it's gitbin's heuristics coming
+up empty. Everything else is a tie-break, never a bucket decision: **`other`** (`scoreAsset`'s `extra` field) counts
 _distinct_ leftover asset-name words that account for neither pkgName, a version, nor a known platform alias, so
 `codex-x86_64-...` (zero extra words) sorts before `codex-app-server-...` (two: `app`, `server`) — the fix for
 openai/codex's real monorepo release, which ships several tools under one repo (`codex-app-server-...`,
@@ -341,22 +341,23 @@ platform entirely. `ExtractPackage` classifies an asset's suffix into a codec (`
 it's a tar container in one pass — a codec can appear bare (`tool.gz`, shfmt/jq-style, no tar wrapper) or tar-wrapped
 (`tool.tar.gz`/`tool.tgz`); `.zip`/`.7z` are self-contained container readers with no codec concept. Anything that isn't
 a container is copied through as a single file (decompressed first if a codec was detected) under its own name minus
-that codec's suffix — a genuinely bare binary and a format ghpm can't decode are treated identically here, since nothing
-downstream needs the distinction until `FindBins` checks the real content. The chosen assets are overlaid into one
-extract dir (later wins on collision), then `FindBins` discovers **every** executable **once across the combined tree**
-by the host's format (ELF magic on Linux, Mach-O on macOS, `.exe` suffix on Windows; shared libraries `.so`/`.dylib`
-excluded). `FindBins` is **pure discovery** — no name filter, so nothing is dropped. Ranking happens at selection:
-`SelectBins` mirrors asset selection's compatible/hidden split — bins whose name contains the package-name **stem** (the
-leading run of letters/digits, stopping at the first separator — `llama.cpp` → `llama`, `ast-grep` → `ast`, `s5cmd` →
-`s5cmd`) form the short list, the rest (e.g. `rpc-server`) sit behind a **"show more"** entry (when none match the stem,
-all are shown, no "show more"). One difference from assets: the bin multi-select defaults to **empty = all** of the
-short list (you usually want every related binary, unlike picking one asset). The selected bins get optional renames;
-proposed shim names and font user-given names are checked against all other installed packages; conflicts are mandatory
-renames, non-conflicts are optional. `SelectBins` / `SelectFonts` are **fresh selection only** — 0 → none, 1 → auto,
-multiple → prompt; they hold no carry-over logic. Deciding whether a prior selection can be reused is the caller's job
-(`sync`, by comparing the full discovered set), so whenever these prompt the user is genuinely asked. The shared
-`selectAndNameBins` / `selectAndNameFonts` (in `cli/helpers.go`) wrap select + name into the one fresh flow used by both
-`add` and `sync`'s reprompt path, and return the **declined** keys (discovered minus selected) for the manifest.
+that codec's suffix — a genuinely bare binary and a format gitbin can't decode are treated identically here, since
+nothing downstream needs the distinction until `FindBins` checks the real content. The chosen assets are overlaid into
+one extract dir (later wins on collision), then `FindBins` discovers **every** executable **once across the combined
+tree** by the host's format (ELF magic on Linux, Mach-O on macOS, `.exe` suffix on Windows; shared libraries
+`.so`/`.dylib` excluded). `FindBins` is **pure discovery** — no name filter, so nothing is dropped. Ranking happens at
+selection: `SelectBins` mirrors asset selection's compatible/hidden split — bins whose name contains the package-name
+**stem** (the leading run of letters/digits, stopping at the first separator — `llama.cpp` → `llama`, `ast-grep` →
+`ast`, `s5cmd` → `s5cmd`) form the short list, the rest (e.g. `rpc-server`) sit behind a **"show more"** entry (when
+none match the stem, all are shown, no "show more"). One difference from assets: the bin multi-select defaults to
+**empty = all** of the short list (you usually want every related binary, unlike picking one asset). The selected bins
+get optional renames; proposed shim names and font user-given names are checked against all other installed packages;
+conflicts are mandatory renames, non-conflicts are optional. `SelectBins` / `SelectFonts` are **fresh selection only** —
+0 → none, 1 → auto, multiple → prompt; they hold no carry-over logic. Deciding whether a prior selection can be reused
+is the caller's job (`sync`, by comparing the full discovered set), so whenever these prompt the user is genuinely
+asked. The shared `selectAndNameBins` / `selectAndNameFonts` (in `cli/helpers.go`) wrap select + name into the one fresh
+flow used by both `add` and `sync`'s reprompt path, and return the **declined** keys (discovered minus selected) for the
+manifest.
 
 **Version pinning** (`config.ParseConstraint`/`Constraint.Matches`, `gh.GetReleaseByTag`) accepts either a bare version
 (`14`, `14.1`, `14.1.0`) or a full literal release tag (`bun-v1.2.3.4`, `b1234`) as pin input — `ParseConstraint` strips
@@ -371,7 +372,7 @@ in the release list (`provider.TagForVersion`): `v1.2`, `rust-v1.2` (codex), `bu
 stable release wins. **Pre-releases**: a tag with a pre-release part after its version (`-rc.1`, `config.IsPrerelease`)
 is skipped by every major/minor pin, whether or not GitHub flags the release, and floating follows GitHub's latest,
 which is never a flagged pre-release; only an exact pin (a full version like `3.18.0-rc.1`, or the tag itself) names
-one. `config.CompareVersions` and `config.Matches` (does a tag satisfy a pin) are ghpm's own, in semver precedence (a
+one. `config.CompareVersions` and `config.Matches` (does a tag satisfy a pin) are gitbin's own, in semver precedence (a
 release above its pre-releases, `rc.2` above `rc.1`, build metadata ignored), so `sync` moves from `3.18.0-rc.2` to
 `3.18.0`; golie keeps only pin parsing and junk-stripping, which its `manifest` and `layout` build on.
 
@@ -429,7 +430,7 @@ lookup, and anything else asks the hosts for that exact path.
 `find`'s table grows an `aliases` column when any matched entry has one, so the names `add` will take are in view.
 
 **Add** — per arg: resolve source (`chooseSource`; a pick fires only when several hosts have the project) and fetch
-release → **intro gate table** (name/version/pin/uri) + confirm, so the user can bail before any asset prompt or
+release → **intro gate table** (name/version/pin/source) + confirm, so the user can bail before any asset prompt or
 download is spent. Only after opt-in: select asset(s) per package — always via the interactive prompt, even when
 `SelectAssetAuto` finds an unambiguous top score (`add.go` clears `AssetCandidates.Chosen` back into a one-item
 `Compatible` list before prompting); a first-time install is exactly when a wrong auto-pick is most consequential and
@@ -442,8 +443,8 @@ is rolled back to whatever was installed before it — nothing, on a first add).
 intro gate, so that table has no asset column. Bins and fonts are discovered over the whole overlay, so one package can
 carry both even when they came from different assets.
 
-**Sync** — batch version check → **slim outdated gate table** (name/version/update/pin/uri) → confirm (the user can bail
-before any release fetch or download is spent). Only after opt-in does it prompt: per package, fetch release and
+**Sync** — batch version check → **slim outdated gate table** (name/version/update/pin/source) → confirm (the user can
+bail before any release fetch or download is spent). Only after opt-in does it prompt: per package, fetch release and
 re-resolve the stored asset set **all-or-nothing** by hint — if every stored asset still maps to a single, distinct
 asset in the new release (`resolvePriorAssets` via `asset.ResolveByHint`, hint-only, no scoring guess), the prior
 selection carries over silently. Matching tolerates exactly one token differing by a version/build bump
@@ -470,72 +471,73 @@ line. The gate table is built from the version check alone, so it precedes all p
 summary table — the gate (preview) plus the per-package child lines and the `✓` count are enough to show the work
 completed.
 
-**Upgrade** — no-arg; upgrades **ghpm and nothing else**. A current one prints a single line (`ghpm is up to date`); an
-outdated one goes through the same **gate table** (name/version/update) + confirm as every other mutating command, then
-one install and a `✓ upgraded ghpm to <version>` line. Because it takes no args, it has no per-argument info lines
-(`already added` etc.); those belong only to the arg-taking commands. It asks GitHub only for plain pages and release
-downloads — never the API (`golie/upgrade`): the newest release is read from where `releases/latest` redirects, and the
-archive is checked against that release's own `SHA256SUMS`, and that against its signature by the meop release key,
-before the running binary is replaced. So `upgrade` takes no `GH` option, has no `--skip-hash-check`, and works with no
-token, which is when a broken ghpm most needs to replace itself. Only the ghpm in `~/.ghpm/bin`, where the install
-script puts it, is replaced, reached directly or through a symlink. One that runs from anywhere else — a package
+**Upgrade** — no-arg; upgrades **gitbin and nothing else**. A current one prints a single line (`gitbin is up to date`);
+an outdated one goes through the same **gate table** (name/version/update) + confirm as every other mutating command,
+then one install and a `✓ upgraded gitbin to <version>` line. Because it takes no args, it has no per-argument info
+lines (`already added` etc.); those belong only to the arg-taking commands. It asks GitHub only for plain pages and
+release downloads — never the API (`golie/upgrade`): the newest release is read from where `releases/latest` redirects,
+and the archive is checked against that release's own `SHA256SUMS`, and that against its signature by the meop release
+key, before the running binary is replaced. So `upgrade` takes no `GH` option, has no `--skip-hash-check`, and works
+with no token, which is when a broken gitbin most needs to replace itself. Only the gitbin in `~/.gitbin/bin`, where the
+install script puts it, is replaced, reached directly or through a symlink. One that runs from anywhere else — a package
 manager's, `go install`'s, a build — was put there by something else, which is what upgrades it: it is refused in one
-line with no failure table (`✗ ghpm: cannot upgrade itself, running from <path>`, off `golie/upgrade`'s `Check`), before
-the release page is asked anything. Only `upgrade` depends on where ghpm runs from: `add ghpm`, `sync ghpm` and `remove
-ghpm` are always refused, each of its own verb (`✗ ghpm: cannot add itself`) rather than of operating on itself at all:
-ghpm is never one of its own installed packages, but what leaves the install alone is not refused — `info ghpm` and
-`download ghpm` only read its releases, and `upgrade` is the one command about ghpm. Every one of these refusals is a
-failure, not an info line: the command was asked for something it will not do, so the run exits non-zero. Named beside
-other packages, ghpm is a failed item like any other (`refuseItself`) and the rest go on; named alone, the `✗` line is
-the whole run and no failed table follows it, since the table exists to keep a reason on screen after other packages'
-output, and here there is none, since ghpm is never one of its own packages. Everything else such a ghpm does is
-unchanged: its state is still `~/.ghpm` and its shims still go in `~/.ghpm/bin`, it is only not in there itself.
+line with no failure table (`✗ gitbin: cannot upgrade itself, running from <path>`, off `golie/upgrade`'s `Check`),
+before the release page is asked anything. Only `upgrade` depends on where gitbin runs from: `add gitbin`, `sync gitbin`
+and `remove gitbin` are always refused, each of its own verb (`✗ gitbin: cannot add itself`) rather than of operating on
+itself at all: gitbin is never one of its own installed packages, but what leaves the install alone is not refused —
+`info gitbin` and `download gitbin` only read its releases, and `upgrade` is the one command about gitbin. Every one of
+these refusals is a failure, not an info line: the command was asked for something it will not do, so the run exits
+non-zero. Named beside other packages, gitbin is a failed item like any other (`refuseItself`) and the rest go on; named
+alone, the `✗` line is the whole run and no failed table follows it, since the table exists to keep a reason on screen
+after other packages' output, and here there is none, since gitbin is never one of its own packages. Everything else
+such a gitbin does is unchanged: its state is still `~/.gitbin` and its shims still go in `~/.gitbin/bin`, it is only
+not in there itself.
 
-A vendored `gh` and wedge's `mallet` were once components here, alongside ghpm, and that was the bug: someone typing
-`ghpm upgrade` means _upgrade ghpm_, and being asked whether to also move tools they never chose to install — ghpm's own
-internals — is a question with no meaningful answer. wedge is vendored instead, and moved by `pull` (**Vendored
-toolchain**, below), so upgrade has exactly one subject and no fan-out: no `parallel.Run` pool, no `✓ N component(s)`
-aggregate. If a second self-managed component ever genuinely belongs to the user rather than to ghpm, restore the
-multi-item shape then — do not restore it for the vendored tools.
+A vendored `gh` and wedge's `mallet` were once components here, alongside gitbin, and that was the bug: someone typing
+`gitbin upgrade` means _upgrade gitbin_, and being asked whether to also move tools they never chose to install —
+gitbin's own internals — is a question with no meaningful answer. wedge is vendored instead, and moved by `pull`
+(**Vendored toolchain**, below), so upgrade has exactly one subject and no fan-out: no `parallel.Run` pool, no `✓ N
+component(s)` aggregate. If a second self-managed component ever genuinely belongs to the user rather than to gitbin,
+restore the multi-item shape then — do not restore it for the vendored tools.
 
 **Vendored toolchain** — wedge's `mallet` and templates are vendored at their **latest** release, never pinned: a pin
 had to be bumped for every fix, and its releases move often. Its release is described in golie (`golie/wedge`) and kept
 by `golie/vendored`. Two calls, and the line between them is the design: **`Ensure` never goes looking for a newer
 release.** Every command that needs it calls `internal/cli.syncWedge`, which uses whatever is in the vendor dir — no
 network, no hash — fetching the latest only where there is none (a new machine, a removed dir), and then saying so in
-the same `asset fetching` line any download gets. **`ghpm pull` is the one command that moves it** (`refreshWedge`): the
-user runs it to mean "go and get what's new", and it prints one line for wedge, then one per registry source: a label
-first (`vendor - wedge`, golie's `vendored.Label`; `registry - github.com/meop/ghpm-config`, `config.RegistryLabel`, the
-source whole), the detail in brackets, and no blank line between them. Each line is golie's `vendored.Said`, never
-ghpm's own wording, so every tool that vendors one reports a refresh the same way, and a download says the same label
-(`vendor - wedge: asset fetching [...]`). `doctor` names it the same, through golie's `doctor` package, with the version
-it holds (`present [0.9.1]`); a registry source's version is a short digest of its files' git hashes.
-`config.fetchAndCacheRegistry` asks GitHub first for the root listing of the repository and takes every `*.toml` in it
-(not those in subdirectories), downloads each, with the same `asset fetching` line, only when its hash differs from the
-copy here's, checks each parses, and only then writes them into `registry/<source>/` and deletes the cached files that
-are no longer upstream; one bad file fails the source and changes nothing. A tool updated behind a command the user ran
-for something else is exactly what this replaced. Nothing is used before it is checked: the archive against the
-release's `SHA256SUMS`, and that against its detached signature by the meop release key built into golie (`golie/sig`).
-A release that fails leaves what was there. The directory ends up holding the release's files, a `.version` written last
-(so a dir caught halfway reads as holding nothing, and is fetched again), and nothing else. A wedge pull does not
-restamp shims — that is `ghpm renew`, by the user's choice — and `pull` says so when wedge moved. A dry run skips the
-mallet sync entirely — the vendored toolchain isn't the change being previewed, and vendoring it to preview something
-else would be a real write. Never add it to `upgrade`, and never have `Ensure` look for a newer release. GitHub itself
-is reached through `internal/ghapi`, never a vendored `gh`.
+the same `asset fetching` line any download gets. **`gitbin pull` is the one command that moves it** (`refreshWedge`):
+the user runs it to mean "go and get what's new", and it prints one line for wedge, then one per registry source: a
+label first (`vendor - wedge`, golie's `vendored.Label`; `registry - github.com/meop/gitbin-config`,
+`config.RegistryLabel`, the source whole), the detail in brackets, and no blank line between them. Each line is golie's
+`vendored.Said`, never gitbin's own wording, so every tool that vendors one reports a refresh the same way, and a
+download says the same label (`vendor - wedge: asset fetching [...]`). `doctor` names it the same, through golie's
+`doctor` package, with the version it holds (`present [0.9.1]`); a registry source's version is a short digest of its
+files' git hashes. `config.fetchAndCacheRegistry` asks GitHub first for the root listing of the repository and takes
+every `*.toml` in it (not those in subdirectories), downloads each, with the same `asset fetching` line, only when its
+hash differs from the copy here's, checks each parses, and only then writes them into `registry/<source>/` and deletes
+the cached files that are no longer upstream; one bad file fails the source and changes nothing. A tool updated behind a
+command the user ran for something else is exactly what this replaced. Nothing is used before it is checked: the archive
+against the release's `SHA256SUMS`, and that against its detached signature by the meop release key built into golie
+(`golie/sig`). A release that fails leaves what was there. The directory ends up holding the release's files, a
+`.version` written last (so a dir caught halfway reads as holding nothing, and is fetched again), and nothing else. A
+wedge pull does not restamp shims — that is `gitbin renew`, by the user's choice — and `pull` says so when wedge moved.
+A dry run skips the mallet sync entirely — the vendored toolchain isn't the change being previewed, and vendoring it to
+preview something else would be a real write. Never add it to `upgrade`, and never have `Ensure` look for a newer
+release. GitHub itself is reached through `internal/ghapi`, never a vendored `gh`.
 
 **Remove** — per arg: look up the installed manifest entry (`not installed` for a miss) → **gate table**
-(name/version/pin/uri/assets) via the shared `gate()` helper + confirm, same as add/sync/download/upgrade (dry-run shows
-the same table, not a bespoke text listing). Only after opt-in: delete each package's shims, then its fonts, then its
-extract dir, and only then drop its manifest entry — all local filesystem work, so this stays a plain sequential loop
-(no `parallel.Run`; there's no network I/O to overlap) — then a single `✓ uninstalled N package(s)` line, not a `✓` per
-package. Nothing here can be rolled back, so that order _is_ the safety: a shim that will not delete (a binary the
+(name/version/pin/source/assets) via the shared `gate()` helper + confirm, same as add/sync/download/upgrade (dry-run
+shows the same table, not a bespoke text listing). Only after opt-in: delete each package's shims, then its fonts, then
+its extract dir, and only then drop its manifest entry — all local filesystem work, so this stays a plain sequential
+loop (no `parallel.Run`; there's no network I/O to overlap) — then a single `✓ uninstalled N package(s)` line, not a `✓`
+per package. Nothing here can be rolled back, so that order _is_ the safety: a shim that will not delete (a binary the
 running shell holds open) is a package failure, not a warning, and leaves the package fully described in the manifest —
 extract dir and all — so the retry that finishes the job has everything it needs. Dropping the entry there would strand
 the shim as an orphan only tidy could name.
 
 **Tidy** — removes broken installs (manifest entries whose extract or shims are missing), orphaned bin shims (files in
 `bin/` with no manifest entry), orphaned extracts, and orphaned cached downloads. Tidy does NOT scan the user font
-directory or Windows font registry for untracked fonts — fonts installed by other tools are not ghpm's responsibility.
+directory or Windows font registry for untracked fonts — fonts installed by other tools are not gitbin's responsibility.
 Its removals commit the same way remove's do: an artifact that will not delete keeps its manifest entry rather than
 being forgotten with the file still there, which for fonts would be permanent (nothing ever rescans for untracked ones)
 and for bins would merely defer the problem to the next run.
@@ -557,7 +559,7 @@ A blank line means the run has moved to the next step of its flow. Nothing else 
 - A step never ends itself with a blank line; the step after it asks for one.
 - `-y` answers a prompt without showing it; the prompt's blank line still comes, where the prompt would have been.
 
-The rule is the same, word for word, in golie, ghpm, goup, shire, wut and wut-config.
+The rule is the same, word for word, in golie, gitbin, goup, shire, wut and wut-config.
 
 Here: everything prints through golie's `ui`, and `sep()` is its `Break`. The steps are the ones in **Flow model**: what
 was asked for, the gate (its table, then its confirm), the work (downloads, bins and fonts found, shims, the `✓` line
@@ -590,13 +592,13 @@ too. `promptConfirm` asks for the confirm's blank under `--yes`.
   (renders as one Break-separated block — output, not a prompt, so leading `Break` only). `cli` wraps these as
   `print`/`printWarn`/`printFail`/`printPass`/`printTable`; the `*config.Settings` arg on the `cli` wrappers is
   vestigial (color comes from the resolver set in `initCommand`) and ignored. `-v` turns on golie's `ui.Verbose`, which
-  writes to stderr what ghpm does on its own: the vendored mallet's checks and installs (`golie/vendored`). The `"info"`
-  color role still exists and is used as a `Table` column colorizer (`list`, `remove`), but there is no `ui.Info`
-  primitive — it was removed and this doc previously kept referencing it after the fact.
+  writes to stderr what gitbin does on its own: the vendored mallet's checks and installs (`golie/vendored`). The
+  `"info"` color role still exists and is used as a `Table` column colorizer (`list`, `remove`), but there is no
+  `ui.Info` primitive — it was removed and this doc previously kept referencing it after the fact.
 - **Names mode prints names and nothing else**: `--long-names` / `--short-names` (`list`, `outdated`, `find`) are output
   for a script, so `print`, `printWarn` and `printPass` are silent under them (`namesOnly`, `table.go`) the way they are
   under `-q`. An empty result is empty output — never `no packages installed`, which a script would have to recognise by
-  its wording (wut reads `ghpm list --long-names` this way). Errors still print.
+  its wording (wut reads `gitbin list --long-names` this way). Errors still print.
 - **Per-package info output is flat and self-describing**: every per-package info line — both the outcome lines
   (`already added`, `not installed`, `fixed at …`) and the report/progress lines (`%s: bin found [%s]`, `%s: font found
   [%s]`, `%s: asset fetching [%s]…`) — uses plain `print` (uncolored, no prefix), with the package name inlined and the
@@ -642,13 +644,13 @@ over ssh:
   package fresh without moving any is as common as moving them, and a flag hid it inside another op. `renew` is sync's
   flow aimed at the release each package already has, so the choices made at add carry over, and a `fixed` pin, which
   holds back a sync, does not hold back a renew. `--force` (`add`, `sync`, `renew`; `addForceFlag`) is the only way a
-  shim replaces a file in `~/.ghpm/bin` that `shim.IsShim` does not say ghpm stamped, the one destructive thing any of
-  them can do
+  shim replaces a file in `~/.gitbin/bin` that `shim.IsShim` does not say gitbin stamped, the one destructive thing any
+  of them can do
 - One thing, one op or flag: never an op and a flag that do the same, and never two flags for one thing
 - A flag is one thing to ask for, means the same on every command that has it, and is the same flag in goup when goup
   has it. Do not copy a flag from another tool because it is there: take what is cleanest, and change both tools
   together
-- All GitHub interaction goes through `internal/ghapi`, on go-gh's API client with ghpm's own token, and all GitLab
+- All GitHub interaction goes through `internal/ghapi`, on go-gh's API client with gitbin's own token, and all GitLab
   interaction through `internal/gitlab`, on GitLab's Go client: never the `gh` or `glab` binary, a vendored copy of
   either, or their login. A token is optional and is never prompted for by a command: `auth login` is the one place one
   is asked for. A token goes to the host it is for and to no other (`internal/httpc`: Bearer, only to the API's

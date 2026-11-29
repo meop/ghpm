@@ -10,9 +10,9 @@ import (
 
 	"github.com/meop/golie/ui"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/fakegh"
-	"github.com/meop/ghpm/internal/fakegitlab"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/fakegh"
+	"github.com/meop/gitbin/internal/fakegitlab"
 )
 
 func sumOf(b []byte) string {

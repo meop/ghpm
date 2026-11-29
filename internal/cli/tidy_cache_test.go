@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/store"
 )
 
 var cacheEntryN int

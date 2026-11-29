@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/ghapi"
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/ghapi"
+	"github.com/meop/gitbin/internal/provider"
 )
 
 type (

@@ -37,7 +37,7 @@ func ResolvePointer(ctx context.Context, p Provider, source string, rel Release)
 		return rel, nil
 	}
 
-	tmp, err := os.MkdirTemp("", "ghpm-pointer-*")
+	tmp, err := os.MkdirTemp("", "gitbin-pointer-*")
 	if err != nil {
 		return Release{}, err
 	}

@@ -12,12 +12,12 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/spf13/cobra"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/gh"
-	"github.com/meop/ghpm/internal/gitlab"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/store"
-	"github.com/meop/ghpm/internal/token"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/gh"
+	"github.com/meop/gitbin/internal/gitlab"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/store"
+	"github.com/meop/gitbin/internal/token"
 	"github.com/meop/golie/doctor"
 	"github.com/meop/golie/ui"
 	"github.com/meop/golie/vendored"
@@ -45,7 +45,7 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 
 	ui.SetColorResolver(func(role string) func(string) string { return colorfn(cfg, role) })
 	pass, warn, fail := doctor.Pass, doctor.Warn, doctor.Fail
-	doctor.Start("ghpm")
+	doctor.Start("gitbin")
 
 	if err := config.CheckLock(); err != nil {
 		warn("lock", err.Error())
@@ -69,22 +69,22 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 				pass(h.host, fmt.Sprintf("logged in as %s — the token from %s", login, src))
 			}
 		case h.host == "github.com":
-			warn(h.host, "no token, so requests are anonymous and limited; `ghpm auth login` keeps one")
+			warn(h.host, "no token, so requests are anonymous and limited; `gitbin auth login` keeps one")
 		}
 	}
 	if dir, r, err := wedgeRelease(); err != nil {
 		fail(vendored.Label("wedge"), err.Error())
 	} else {
-		doctor.Vendored("wedge", r, dir, "ghpm pull")
+		doctor.Vendored("wedge", r, dir, "gitbin pull")
 	}
 
-	ghpmDir, err := store.Dir()
+	gitbinDir, err := store.Dir()
 	if err != nil {
-		printFail(nil, "could not determine ghpm directory: %v", err)
+		printFail(nil, "could not determine gitbin directory: %v", err)
 		return errSilent
 	}
 
-	manifestPath := filepath.Join(ghpmDir, "manifest.json")
+	manifestPath := filepath.Join(gitbinDir, "manifest.json")
 	data, err := os.ReadFile(manifestPath)
 	if os.IsNotExist(err) {
 		warn("manifest.json", "not present — "+manifestPath)
@@ -99,7 +99,7 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	configPath := filepath.Join(ghpmDir, "config.toml")
+	configPath := filepath.Join(gitbinDir, "config.toml")
 	data, err = os.ReadFile(configPath)
 	if os.IsNotExist(err) {
 		warn("config.toml", "not present (using defaults) — "+configPath)
@@ -118,7 +118,7 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 		if v, dir, err := config.RegistryVersion(source); err != nil {
 			fail(config.RegistryLabel(source), err.Error())
 		} else if v == "" {
-			warn(config.RegistryLabel(source), "not present — `ghpm pull` installs it")
+			warn(config.RegistryLabel(source), "not present — `gitbin pull` installs it")
 		} else {
 			pass(config.RegistryLabel(source), doctor.Present(v, dir))
 		}

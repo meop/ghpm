@@ -12,9 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/shim"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/shim"
+	"github.com/meop/gitbin/internal/store"
 	"github.com/meop/golie/tidy"
 )
 
@@ -93,7 +93,7 @@ func dryRunBail() bool {
 	return true
 }
 
-// tidyDirs is the part of ~/.ghpm golie's tidy looks at.
+// tidyDirs is the part of ~/.gitbin golie's tidy looks at.
 func tidyDirs() (tidy.Dirs, error) {
 	l, err := store.Layout()
 	if err != nil {
@@ -134,7 +134,7 @@ func cleanBrokenInstalls(cfg *config.Settings, manifest *config.Manifest, releas
 	manifestTouched := false
 	for _, it := range items {
 		// A shim that will not delete keeps its manifest entry: dropping the
-		// entry anyway would turn a file ghpm still owns into an orphan only
+		// entry anyway would turn a file gitbin still owns into an orphan only
 		// the *next* tidy could name, and only for bins — the font sweep does
 		// not scan for untracked files at all.
 		changed, stuck := tidy.RemoveBroken(manifest, it, dirs)
@@ -154,7 +154,7 @@ func cleanBrokenInstalls(cfg *config.Settings, manifest *config.Manifest, releas
 }
 
 // cleanOrphanedFonts removes manifest font entries that are not (fully) installed in the
-// user font directory or registry. Because the font is tracked in the manifest, ghpm owns it
+// user font directory or registry. Because the font is tracked in the manifest, gitbin owns it
 // and may also clean up any partial remnants (file or registry entry) left behind.
 func cleanOrphanedFonts(cfg *config.Settings, manifest *config.Manifest, releaseDir string) bool {
 	fontsDir, err := userFontDir()
@@ -252,8 +252,8 @@ func cleanOrphanedBinShims(cfg *config.Settings, manifest *config.Manifest) bool
 		return false
 	}
 
-	// only ghpm's own shims are ghpm's to clean up
-	paths := tidy.FindOrphanShims(manifest, binDir, []string{exeName(binGhpm)}, shim.IsShim)
+	// only gitbin's own shims are gitbin's to clean up
+	paths := tidy.FindOrphanShims(manifest, binDir, []string{exeName(binGitbin)}, shim.IsShim)
 	binRows := make([][]string, len(paths))
 	for i, p := range paths {
 		binRows[i] = []string{filepath.Base(p)}

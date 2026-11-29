@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/ghapi"
-	"github.com/meop/ghpm/internal/httpc"
-	"github.com/meop/ghpm/internal/parallel"
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/ghapi"
+	"github.com/meop/gitbin/internal/httpc"
+	"github.com/meop/gitbin/internal/parallel"
+	"github.com/meop/gitbin/internal/provider"
 )
 
 const batchSize = 50

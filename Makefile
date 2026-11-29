@@ -1,5 +1,5 @@
-MODULE = github.com/meop/ghpm
-BINARY = ghpm
+MODULE = github.com/meop/gitbin
+BINARY = gitbin
 VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS = -ldflags "-X main.version=$(VERSION)"
 
@@ -8,7 +8,7 @@ PLATFORMS = linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 wind
 .PHONY: build build-all test lint install clean-build
 
 build:
-	go build $(LDFLAGS) -o $(BINARY) ./cmd/ghpm
+	go build $(LDFLAGS) -o $(BINARY) ./cmd/gitbin
 
 build-all:
 	$(foreach PLATFORM,$(PLATFORMS),\
@@ -16,7 +16,7 @@ build-all:
 		$(eval ARCH=$(word 2,$(subst /, ,$(PLATFORM)))) \
 		GOOS=$(OS) GOARCH=$(ARCH) go build $(LDFLAGS) \
 			-o dist/$(BINARY)-$(VERSION)-$(OS)-$(ARCH)$(if $(filter windows,$(OS)),.exe,) \
-			./cmd/ghpm ;)
+			./cmd/gitbin ;)
 
 test:
 	go test ./...
@@ -25,7 +25,7 @@ lint:
 	golangci-lint run ./...
 
 install:
-	go install $(LDFLAGS) ./cmd/ghpm
+	go install $(LDFLAGS) ./cmd/gitbin
 
 clean-build:
 	rm -rf dist/ $(BINARY)

@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/golie/ui"
 )
 
 // TestRunOutdated_ShowsUriTypeAndTarget guards outdated's table columns
 // (see list_test.go's TestRunList_ShowsUriTypeAndTarget for why asset/
-// artifact were dropped) — name/version/update/pin/uri/type/target.
+// artifact were dropped) — name/version/update/pin/source/type/target.
 func TestRunOutdated_ShowsUriTypeAndTarget(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
@@ -34,11 +34,11 @@ func TestRunOutdated_ShowsUriTypeAndTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "uri") || !strings.Contains(out, "type") || !strings.Contains(out, "target") {
-		t.Errorf("expected \"uri\"/\"type\"/\"target\" column headers:\n%s", out)
+	if !strings.Contains(out, "source") || !strings.Contains(out, "type") || !strings.Contains(out, "target") {
+		t.Errorf("expected \"source\"/\"type\"/\"target\" column headers:\n%s", out)
 	}
 	if !strings.Contains(out, "bin") || !strings.Contains(out, "junegunn") {
-		t.Errorf("expected the bin's type and uri in the table:\n%s", out)
+		t.Errorf("expected the bin's type and source in the table:\n%s", out)
 	}
 	if strings.Contains(out, "fzf-0.58.0-linux_amd64.tar.gz") || strings.Contains(out, "bin/fzf") {
 		t.Errorf("asset/artifact should not appear in the table:\n%s", out)

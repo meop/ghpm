@@ -14,14 +14,14 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/meop/ghpm/internal/ghapi"
-	"github.com/meop/ghpm/internal/parallel"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/ghapi"
+	"github.com/meop/gitbin/internal/parallel"
+	"github.com/meop/gitbin/internal/store"
 )
 
 // RegistryEntry is one registry entry: where a package lives, a one-sentence
 // description of it for find and info to show, and any other names it goes by.
-// The entry's key is the name ghpm installs it under; an alias is a second way
+// The entry's key is the name gitbin installs it under; an alias is a second way
 // to say that name (ripgrep for rg), never a second name to install it as.
 type RegistryEntry struct {
 	Source  string
@@ -157,8 +157,8 @@ type registryFile struct {
 //	[host."git.example.org"]
 //	provider = "gitlab"
 //
-// A key ghpm does not know, a package without a source, a provider it does not
-// speak, or a value of the wrong type is an error: the registry and ghpm change
+// A key gitbin does not know, a package without a source, a provider it does not
+// speak, or a value of the wrong type is an error: the registry and gitbin change
 // together. path only names the file in error messages.
 func parseRegistryFile(data []byte, path string) (registryFile, error) {
 	var generic map[string]any
@@ -230,7 +230,7 @@ func registryFiles(dir string) ([]string, error) {
 	return paths, err
 }
 
-// LoadRegistry reads every .toml file below ~/.ghpm/registry, in path order,
+// LoadRegistry reads every .toml file below ~/.gitbin/registry, in path order,
 // and merges them. A package several files give with different sources keeps
 // each; one they give with the same source is one entry. A host the files give
 // different providers is a Conflict, not a Host. A missing directory is an empty
@@ -298,7 +298,7 @@ type SyncResult struct {
 }
 
 // RefreshRegistry pulls the registry files of each source configured in
-// settings. Called by ghpm pull. fetching, when not nil, is told each source
+// settings. Called by gitbin pull. fetching, when not nil, is told each source
 // and the file in it just before that file is downloaded.
 func RefreshRegistry(fetching func(source, path string)) ([]SyncResult, error) {
 	cfg, err := LoadSettings()
@@ -336,8 +336,8 @@ func RefreshRegistry(fetching func(source, path string)) ([]SyncResult, error) {
 	return results, nil
 }
 
-// RegistryLabel is how a registry source is named in what ghpm prints of it,
-// the source whole: `registry - github.com/meop/ghpm-config`.
+// RegistryLabel is how a registry source is named in what gitbin prints of it,
+// the source whole: `registry - github.com/meop/gitbin-config`.
 func RegistryLabel(source string) string { return "registry - " + source }
 
 // RegistryVersion is the short digest of the registry files source has here,

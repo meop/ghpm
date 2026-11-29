@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/gitbin/internal/config"
 )
 
 func TestRunDownload_NoGH(t *testing.T) {

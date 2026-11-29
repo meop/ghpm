@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/store"
 	"github.com/meop/golie/ui"
 )
 
@@ -53,7 +53,7 @@ func TestRunUninstall_RemovesFromManifest(t *testing.T) {
 		t.Error("fzf still in manifest extracts")
 	}
 	if _, ok := m.Sources["fzf"]; ok {
-		t.Error("fzf still in manifest repos")
+		t.Error("fzf still in manifest sources")
 	}
 }
 
@@ -82,7 +82,7 @@ func TestRunUninstall_KeepsRepoWhenOtherVersionExists(t *testing.T) {
 		t.Error("fzf still in extracts")
 	}
 	if _, ok := m.Sources["fzf"]; !ok {
-		t.Error("fzf removed from repos but fzf@0.57.0 is still installed")
+		t.Error("fzf removed from sources but fzf@0.57.0 is still installed")
 	}
 }
 
@@ -157,11 +157,11 @@ func TestRunRemove_DryRunShowsGateTable(t *testing.T) {
 	}
 }
 
-// TestRunUninstall_RefusesGhpmItself: ghpm is never one of its own packages,
+// TestRunUninstall_RefusesGitbinItself: gitbin is never one of its own packages,
 // so naming it is a failure said of the verb asked for — not "not installed",
 // which reads as though adding it were the next step — and the packages named
 // beside it are still removed.
-func TestRunUninstall_RefusesGhpmItself(t *testing.T) {
+func TestRunUninstall_RefusesGitbinItself(t *testing.T) {
 	withHome(t)
 	yes = true
 	defer func() { yes = false }()
@@ -170,8 +170,8 @@ func TestRunUninstall_RefusesGhpmItself(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0"}},
 	})
 
-	const refusal = "✗ ghpm: cannot remove itself\n"
-	for _, args := range [][]string{{binGhpm}, {binGhpm + "@1"}, {binGhpm, "fzf"}} {
+	const refusal = "✗ gitbin: cannot remove itself\n"
+	for _, args := range [][]string{{binGitbin}, {binGitbin + "@1"}, {binGitbin, "fzf"}} {
 		var buf bytes.Buffer
 		ui.SetOutput(&buf)
 		t.Cleanup(func() { ui.SetOutput(os.Stdout) })
@@ -197,6 +197,6 @@ func TestRunUninstall_RefusesGhpmItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := m.Extracts["fzf"]; ok {
-		t.Error("fzf, named beside ghpm, was not removed")
+		t.Error("fzf, named beside gitbin, was not removed")
 	}
 }

@@ -5,16 +5,16 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/meop/ghpm/internal/asset"
-	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/gitbin/internal/asset"
+	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/golie/manifest"
 	"github.com/meop/golie/ui"
 	"github.com/spf13/cobra"
 )
 
 const (
-	binGhpm  = "ghpm"
-	binWedge = "wedge"
+	binGitbin = "gitbin"
+	binWedge  = "wedge"
 )
 
 var (
@@ -132,7 +132,7 @@ func needsShimRenamePrompt(pkgName string, selected []asset.BinCandidate) bool {
 
 func NewRootCmd() *cobra.Command {
 	root := &cobra.Command{
-		Use:           "ghpm [flags] [command]",
+		Use:           "gitbin [flags] [command]",
 		Short:         "GitHub Package Manager — Extract Releases / Tags / Assets",
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -171,10 +171,10 @@ Use "{{.CommandPath}} [command] --help" for more information about a command.{{e
 
 	root.Version = version
 	root.SetVersionTemplate("{{.Version}}\n")
-	root.Flags().Bool("version", false, "Print ghpm version")
+	root.Flags().Bool("version", false, "Print gitbin version")
 
 	root.PersistentFlags().BoolVarP(&dryRun, "dry-run", "n", false, "Print execution only without running")
-	root.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "Print the checks and syncs of ghpm's vendored tools")
+	root.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "Print the checks and syncs of gitbin's vendored tools")
 	root.PersistentFlags().BoolVarP(&yes, "yes", "y", false, "Yes for confirmation prompts")
 	root.PersistentFlags().BoolVar(&nonInteractive, "non-interactive", false, "Never prompt (e.g. an ambiguous name lookup fails instead of offering a picker); for scripted use")
 

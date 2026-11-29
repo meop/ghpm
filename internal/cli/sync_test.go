@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/faketool"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/faketool"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/store"
 )
 
 // fakeMallet stages a mallet script that records its args to a file alongside
@@ -195,7 +195,7 @@ func TestSyncBinShims_RemovesOldAndCreatesNew(t *testing.T) {
 }
 
 // TestSyncBinShims_ForceReplacesAForeignFile covers the one thing --force
-// means: a file in the bin dir that ghpm did not stamp stops a shim, the error
+// means: a file in the bin dir that gitbin did not stamp stops a shim, the error
 // says how to get past it, and sync --force is a way past it. It used to be
 // that only add honored the flag, so the hint was a dead end on sync.
 func TestSyncBinShims_ForceReplacesAForeignFile(t *testing.T) {

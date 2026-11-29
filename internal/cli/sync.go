@@ -10,11 +10,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/meop/ghpm/internal/asset"
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/parallel"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/shim"
+	"github.com/meop/gitbin/internal/asset"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/parallel"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/shim"
 )
 
 func newSyncCmd() *cobra.Command {
@@ -197,7 +197,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		for _, o := range outdated {
 			gateRows = append(gateRows, []string{o.key, o.pkg.Version, o.pkg.Pin, o.source})
 		}
-		if !gate([]string{"name", "version", "pin", "uri"}, gateRows, nil, fmt.Sprintf("renew %d package(s)", len(outdated))) {
+		if !gate([]string{"name", "version", "pin", "source"}, gateRows, nil, fmt.Sprintf("renew %d package(s)", len(outdated))) {
 			return nil
 		}
 	} else {
@@ -206,7 +206,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		for _, o := range outdated {
 			gateRows = append(gateRows, []string{o.key, o.pkg.Version, config.NormalizeVersion(o.latestTag), o.pkg.Pin, o.source})
 		}
-		if !gate([]string{"name", "version", "update", "pin", "uri"}, gateRows, updateColors, fmt.Sprintf("update %d package(s)", len(outdated))) {
+		if !gate([]string{"name", "version", "update", "pin", "source"}, gateRows, updateColors, fmt.Sprintf("update %d package(s)", len(outdated))) {
 			return nil
 		}
 	}
@@ -332,7 +332,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 
 		// Everything this package mutates from here on is journalled against
 		// the version it is coming from, so a failure anywhere below can put
-		// ~/.ghpm back the way it was and leave the manifest entry — the only
+		// ~/.gitbin back the way it was and leave the manifest entry — the only
 		// commit point — untouched for the next run to retry.
 		jrn := &journal{}
 		keyDir := filepath.Dir(tr.pkgDir)
@@ -540,7 +540,7 @@ type shimSyncErr struct {
 
 // syncBinShims returns only the shims actually confirmed created, so a caller never records a failed one as installed.
 // Every shim it touches is journalled first, so the caller can put the package's shims back if any later step fails.
-// force lets a shim replace a file ghpm did not stamp.
+// force lets a shim replace a file gitbin did not stamp.
 func syncBinShims(cfg *config.Settings, jrn *journal, pkgDir string, oldBin, newBin map[string]string, force bool) (installedBin map[string]string, errs []shimSyncErr) {
 	for shimName := range oldBin {
 		if _, keep := newBin[shimName]; keep {

@@ -1,8 +1,8 @@
 // Package fakegh is a GitHub API a test stands up in place of the real one:
 // releases and their assets, repo contents and GraphQL, answered from what the
-// test puts in it. New points ghpm's API client at it for the rest of the test,
+// test puts in it. New points gitbin's API client at it for the rest of the test,
 // with a token it takes. Host gives a GitHub Enterprise host on the same
-// server, which takes no token unless its Token is set, as ghpm sends a host
+// server, which takes no token unless its Token is set, as gitbin sends a host
 // only its own. Probe stands in for the hosts a provider probe asks.
 package fakegh
 
@@ -21,7 +21,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/meop/ghpm/internal/ghapi"
+	"github.com/meop/gitbin/internal/ghapi"
 )
 
 // Token is the token the fake takes; any other is turned away with a 401.
@@ -74,11 +74,11 @@ type Server struct {
 	host  string
 	hosts map[string]*Server
 	// Auth is every Authorization header the server was sent. An Enterprise host
-	// with no Token takes none, so ghpm's token must never be one of them.
+	// with no Token takes none, so gitbin's token must never be one of them.
 	Auth []string
 }
 
-// New starts a fake GitHub for this test, and points ghpm at it with its
+// New starts a fake GitHub for this test, and points gitbin at it with its
 // token in GH_TOKEN.
 func New(t *testing.T) *Server {
 	t.Helper()

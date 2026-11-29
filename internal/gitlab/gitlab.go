@@ -26,12 +26,12 @@ import (
 
 	gl "gitlab.com/gitlab-org/api/client-go"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/httpc"
-	"github.com/meop/ghpm/internal/parallel"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/store"
-	"github.com/meop/ghpm/internal/token"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/httpc"
+	"github.com/meop/gitbin/internal/parallel"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/store"
+	"github.com/meop/gitbin/internal/token"
 )
 
 // APIBase is the base URL of the REST API of a GitLab host. A var so a test can
@@ -59,8 +59,8 @@ const (
 	maxChecksumFile = 4 << 20
 )
 
-// Token is the token ghpm uses for host, a GitLab host, and where it came from.
-// gitlab.com's is GITLAB_TOKEN, then the file `ghpm auth login` kept; a
+// Token is the token gitbin uses for host, a GitLab host, and where it came from.
+// gitlab.com's is GITLAB_TOKEN, then the file `gitbin auth login` kept; a
 // self-managed host's is its file alone.
 func Token(host string) (string, token.Source) { return token.Lookup(host, token.GitLab) }
 
@@ -103,7 +103,7 @@ func sessionFor(host, tok string) (*session, error) {
 	// and a rate limit is answered once and then for the whole host, so the
 	// client neither carries a token nor retries
 	api, err := gl.NewAuthSourceClient(gl.Unauthenticated{},
-		gl.WithBaseURL(base), gl.WithHTTPClient(hc), gl.WithoutRetries(), gl.WithUserAgent("ghpm"))
+		gl.WithBaseURL(base), gl.WithHTTPClient(hc), gl.WithoutRetries(), gl.WithUserAgent("gitbin"))
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +140,7 @@ func (s *session) fail(err error) error {
 		}
 		err = httpc.StatusError(s.host, s.tok != "", er.Response.StatusCode, er.Response.Header, er.Response.Request.URL.Path, msg)
 		if s.tok != "" && errors.Is(err, httpc.ErrAuthFailed) {
-			err = fmt.Errorf("%w; check the token, or run `ghpm auth login %s` for a new one", err, s.host)
+			err = fmt.Errorf("%w; check the token, or run `gitbin auth login %s` for a new one", err, s.host)
 		}
 	}
 	return err
@@ -174,7 +174,7 @@ func release(r *gl.Release) provider.Release {
 	return rel
 }
 
-// fileExts are the endings that make a URL's last part a file's name where a link's own name is a title: what ghpm
+// fileExts are the endings that make a URL's last part a file's name where a link's own name is a title: what gitbin
 // installs from, and what a release lists beside it. Any other (a version's ".0") is not one.
 var fileExts = []string{
 	".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2", ".tar", ".gz", ".xz", ".zst", ".bz2",
@@ -355,7 +355,7 @@ func (s *session) get(ctx context.Context, u, accept string) (*http.Response, er
 		return nil, err
 	}
 	req.Header.Set("Accept", accept)
-	req.Header.Set("User-Agent", "ghpm")
+	req.Header.Set("User-Agent", "gitbin")
 	resp, err := s.http.Do(req)
 	if err != nil {
 		return nil, s.fail(err)
@@ -363,7 +363,7 @@ func (s *session) get(ctx context.Context, u, accept string) (*http.Response, er
 	if resp.StatusCode < 300 {
 		if accept == "application/octet-stream" && notAFile(resp) {
 			_ = resp.Body.Close()
-			return nil, fmt.Errorf("%s answered with a web page, not the file (%s): the link may need a token that can see it, so try `ghpm auth login %s`, or the release's permissions hide it",
+			return nil, fmt.Errorf("%s answered with a web page, not the file (%s): the link may need a token that can see it, so try `gitbin auth login %s`, or the release's permissions hide it",
 				u, resp.Request.URL.Path, s.host)
 		}
 		return resp, nil

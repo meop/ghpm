@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/golie/ui"
 )
 

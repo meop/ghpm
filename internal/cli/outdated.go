@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/provider"
 )
 
 func newOutdatedCmd() *cobra.Command {
@@ -122,7 +122,7 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 		tableRows = appendEntryRows(tableRows, prefix, o.pkg)
 	}
 	colors := []func(string) string{nil, colorfn(cfg, "old"), colorfn(cfg, "new"), nil, nil, nil, nil}
-	printTable([]string{"name", "version", "update", "pin", "uri", "type", "target"}, tableRows, colors)
+	printTable([]string{"name", "version", "update", "pin", "source", "type", "target"}, tableRows, colors)
 
 	if hadErrors {
 		return errSilent

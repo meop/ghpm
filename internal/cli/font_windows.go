@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sys/windows/registry"
 
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/store"
 )
 
 const fontRegKey = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`
@@ -20,7 +20,7 @@ func regFontName(fontFile string) string {
 }
 
 // fontRegistry says where a font is registered. The registry is the real
-// user's whatever home ghpm was pointed at, so the guard that keeps tests out
+// user's whatever home gitbin was pointed at, so the guard that keeps tests out
 // of the real home has to keep them out of HKCU as well: under a test home
 // the registry is stood in for by a directory there, and a test with no test
 // home gets neither — it must not be able to add to or delete from the fonts

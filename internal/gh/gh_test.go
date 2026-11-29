@@ -14,18 +14,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/fakegh"
-	"github.com/meop/ghpm/internal/ghapi"
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/fakegh"
+	"github.com/meop/gitbin/internal/ghapi"
+	"github.com/meop/gitbin/internal/provider"
 )
 
-// withTestHome isolates ~/.ghpm (and anywhere else HOME-derived) to a temp
+// withTestHome isolates ~/.gitbin (and anywhere else HOME-derived) to a temp
 // dir, same as the rest of the test suite's withHome helpers.
 func withTestHome(t *testing.T) string {
 	t.Helper()
 	tmp := t.TempDir()
-	t.Setenv("GHPM_TEST_HOME", tmp)
+	t.Setenv("GITBIN_TEST_HOME", tmp)
 	t.Setenv("HOME", tmp)
 	t.Setenv("USERPROFILE", tmp)
 	return tmp
@@ -106,7 +106,7 @@ func TestToken_BearerAndRefusedOnce(t *testing.T) {
 	}
 	t.Setenv("GH_TOKEN", "stale")
 	_, err := GetLatestRelease(context.Background(), src)
-	if !errors.Is(err, ghapi.ErrAuthFailed) || !strings.Contains(err.Error(), "ghpm auth login github.com") || !strings.Contains(err.Error(), "GH_TOKEN") {
+	if !errors.Is(err, ghapi.ErrAuthFailed) || !strings.Contains(err.Error(), "gitbin auth login github.com") || !strings.Contains(err.Error(), "GH_TOKEN") {
 		t.Fatalf("expected the auth error, saying how to log in: %v", err)
 	}
 	if n := len(s.Calls()); n != 2 {
@@ -194,7 +194,7 @@ func TestRateLimit_NamesTheResetAndStops(t *testing.T) {
 	if !errors.Is(err, ErrRateLimited) || !provider.IsRateLimited(err) {
 		t.Fatalf("%v", err)
 	}
-	for _, want := range []string{"github.com", reset.Local().Format("15:04:05 MST"), "ghpm auth login github.com"} {
+	for _, want := range []string{"github.com", reset.Local().Format("15:04:05 MST"), "gitbin auth login github.com"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q is not in %q", want, err)
 		}
@@ -525,7 +525,7 @@ func TestIsRateLimited_NilError(t *testing.T) {
 	}
 }
 
-// a GitHub Enterprise host is asked at its own API, and anonymously: ghpm's
+// a GitHub Enterprise host is asked at its own API, and anonymously: gitbin's
 // token is github.com's, and goes nowhere else
 func TestEnterpriseHost_IsAskedAnonymously(t *testing.T) {
 	s := fakeAPI(t)

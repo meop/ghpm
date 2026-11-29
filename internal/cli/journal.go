@@ -9,8 +9,8 @@ import (
 	"github.com/meop/golie/pointer"
 	"github.com/meop/golie/tidy"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/shim"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/shim"
 )
 
 // journal is golie's: the manifest is the commit point of every mutating op,
@@ -64,7 +64,7 @@ func prune(cfg *config.Settings, name, keyDir string) {
 	}
 }
 
-// shimUndo reverses a shim ghpm is about to stamp or delete. See golie's journal.ShimUndo.
+// shimUndo reverses a shim gitbin is about to stamp or delete. See golie's journal.ShimUndo.
 func shimUndo(shimName string) func() error {
 	s, err := shim.Stamper()
 	if err != nil {

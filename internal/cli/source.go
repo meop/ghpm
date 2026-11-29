@@ -8,9 +8,9 @@ import (
 	"github.com/meop/golie/manifest"
 	"github.com/meop/golie/ui"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/resolve"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/resolve"
 )
 
 // pickedSource is the source chosen for a typed name: what to install it as,

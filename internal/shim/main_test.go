@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/meop/ghpm/internal/faketool"
+	"github.com/meop/gitbin/internal/faketool"
 )
 
 // TestMain lets the test binary stand in for a fake executable on windows;

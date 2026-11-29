@@ -7,14 +7,14 @@ import (
 
 	"github.com/meop/golie/vendored"
 
-	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/gitbin/internal/config"
 )
 
 func newPullCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "pull",
 		Aliases: []string{"p", "pu", "refresh", "ref"},
-		Short:   "Pull registry sources, and the wedge ghpm uses, to their latest",
+		Short:   "Pull registry sources, and the wedge gitbin uses, to their latest",
 		Args:    cobra.NoArgs,
 		RunE:    runPull,
 	}
@@ -44,7 +44,7 @@ func runPull(cmd *cobra.Command, args []string) error {
 		}
 		printPass(cfg, "%s", vendored.Said(vendored.Label(tool.name), from, to))
 		if tool.name == "wedge" && from != "" && from != to {
-			print("%s: shims keep the wedge that stamped them until [ghpm renew]", vendored.Label("wedge"))
+			print("%s: shims keep the wedge that stamped them until [gitbin renew]", vendored.Label("wedge"))
 		}
 	}
 

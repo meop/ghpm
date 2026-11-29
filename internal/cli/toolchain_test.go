@@ -15,8 +15,8 @@ import (
 	golievendored "github.com/meop/golie/vendored"
 	"github.com/meop/golie/wedge"
 
-	"github.com/meop/ghpm/internal/faketool"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/faketool"
+	"github.com/meop/gitbin/internal/store"
 )
 
 const fakeMalletBody = "#!/bin/sh\necho the fake mallet\n"

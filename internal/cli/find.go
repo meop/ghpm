@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/resolve"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/resolve"
 )
 
 func newFindCmd() *cobra.Command {
@@ -33,7 +33,7 @@ func newRegistryMatch(name string, entry config.RegistryEntry) registryMatch {
 	return registryMatch{name: name, aliases: entry.Aliases, source: entry.Source, descr: entry.Descr}
 }
 
-// registryFound is find's question, and the widest ghpm asks: the term starts a
+// registryFound is find's question, and the widest gitbin asks: the term starts a
 // word of the entry's name, of an alias, of its owner/repo, or of its
 // description (config.WordStartsWith). find is where a half remembered name —
 // or only what the tool does, or whose it is — becomes the name to type, so it

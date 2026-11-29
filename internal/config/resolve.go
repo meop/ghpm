@@ -25,12 +25,12 @@ func ValidateName(name string) error {
 	return nil
 }
 
-// builtinSources maps names that ghpm always knows about without a registry.
+// builtinSources maps names that gitbin always knows about without a registry.
 var builtinSources = map[string]string{
 	"gh": RepoGh.Source,
 }
 
-// CanonicalName turns what was typed into the name ghpm knows the package by:
+// CanonicalName turns what was typed into the name gitbin knows the package by:
 // the manifest's or the registry's own key for it. A name is taken whole — a key
 // as it is, or an alias of one, case aside — and never as part of one, since
 // every command that reaches here is about to act on what it names. A name

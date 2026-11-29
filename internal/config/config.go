@@ -10,7 +10,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/store"
 )
 
 type Settings struct {
@@ -44,7 +44,7 @@ func defaultSettings() *Settings {
 		},
 		NoColor:         false,
 		NumParallel:     5,
-		RegistrySources: []string{RepoGhpmConfig.Source},
+		RegistrySources: []string{RepoGitbinConfig.Source},
 		SkipHashCheck:   false,
 	}
 }
@@ -80,7 +80,7 @@ var (
 	warned   = map[string]bool{}
 )
 
-// warnUndecoded says once per run, on stderr, that path has keys ghpm does not
+// warnUndecoded says once per run, on stderr, that path has keys gitbin does not
 // know, so a stale one (repo_sources, now registry_sources) is not silently
 // ignored. Nothing is read from them.
 func warnUndecoded(path string, keys []toml.Key) {
@@ -94,7 +94,7 @@ func warnUndecoded(path string, keys []toml.Key) {
 	for i, k := range keys {
 		names[i] = k.String()
 	}
-	_, _ = fmt.Fprintf(warnOut, "warning: %s has keys ghpm does not know, which are ignored: %s\n", path, strings.Join(names, ", "))
+	_, _ = fmt.Fprintf(warnOut, "warning: %s has keys gitbin does not know, which are ignored: %s\n", path, strings.Join(names, ", "))
 }
 
 func EnsureDirs() error {

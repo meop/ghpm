@@ -1,4 +1,4 @@
-// Package httpc is what ghpm's providers share to talk to a host's API: the
+// Package httpc is what gitbin's providers share to talk to a host's API: the
 // errors a host's answer means, a transport that sends a host's token to that
 // host alone, keeps answers for conditional requests, and stops a host's work
 // once it has turned requests away for their number, and the redirect rule that
@@ -41,7 +41,7 @@ func (e *RateLimitError) Error() string {
 		msg += fmt.Sprintf("; it resets at %s (in %s)", e.Reset.Local().Format("15:04:05 MST"), wait)
 	}
 	if !e.Token {
-		msg += "; a token raises the limit: run `ghpm auth login " + e.Host + "`"
+		msg += "; a token raises the limit: run `gitbin auth login " + e.Host + "`"
 	}
 	return msg
 }

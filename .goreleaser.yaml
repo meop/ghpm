@@ -5,9 +5,9 @@ before:
     - go mod tidy
 
 builds:
-  - id: ghpm
-    main: ./cmd/ghpm
-    binary: ghpm
+  - id: gitbin
+    main: ./cmd/gitbin
+    binary: gitbin
     ldflags:
       - -X main.version={{.Version}}
     goos:
@@ -22,8 +22,8 @@ builds:
         goarch: amd64
 
 archives:
-  - id: ghpm
-    name_template: 'ghpm-{{ .Version }}-{{ .Os }}-{{ .Arch }}'
+  - id: gitbin
+    name_template: 'gitbin-{{ .Version }}-{{ .Os }}-{{ .Arch }}'
     formats:
       - tar.gz
     format_overrides:

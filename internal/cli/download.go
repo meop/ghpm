@@ -7,10 +7,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/meop/ghpm/internal/asset"
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/parallel"
-	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/gitbin/internal/asset"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/parallel"
+	"github.com/meop/gitbin/internal/provider"
 )
 
 func newDownloadCmd() *cobra.Command {
@@ -21,7 +21,7 @@ func newDownloadCmd() *cobra.Command {
 		Args:    cobra.MinimumNArgs(1),
 		RunE:    runDownload,
 	}
-	cmd.Flags().String("path", "", "Destination directory (default: ~/.ghpm/download/)")
+	cmd.Flags().String("path", "", "Destination directory (default: ~/.gitbin/download/)")
 	addSkipHashCheckFlag(cmd)
 	return cmd
 }
@@ -113,7 +113,7 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	for _, p := range pending {
 		introRows = append(introRows, []string{p.job.name, config.NormalizeVersion(p.job.release.TagName), p.job.source})
 	}
-	if !gate([]string{"name", "version", "uri"}, introRows, []func(string) string{nil, colorfn(cfg, "new"), nil}, fmt.Sprintf("download %d asset(s)", len(pending))) {
+	if !gate([]string{"name", "version", "source"}, introRows, []func(string) string{nil, colorfn(cfg, "new"), nil}, fmt.Sprintf("download %d asset(s)", len(pending))) {
 		return nil
 	}
 

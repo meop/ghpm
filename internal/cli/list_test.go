@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/golie/ui"
 )
 
@@ -37,8 +37,8 @@ func TestFilterExtracts(t *testing.T) {
 
 func TestCanonicalKey(t *testing.T) {
 	m := &config.Manifest{Sources: map[string]string{"rg": "github.com/BurntSushi/ripgrep"}}
-	var repos config.Registry
-	repos.Add("rg", config.RegistryEntry{Source: "github.com/BurntSushi/ripgrep", Aliases: []string{"ripgrep"}})
+	var registry config.Registry
+	registry.Add("rg", config.RegistryEntry{Source: "github.com/BurntSushi/ripgrep", Aliases: []string{"ripgrep"}})
 	cases := []struct{ typed, want string }{
 		{"rg", "rg"},
 		{"ripgrep", "rg"},
@@ -48,7 +48,7 @@ func TestCanonicalKey(t *testing.T) {
 		{"rip", "rip"},
 	}
 	for _, c := range cases {
-		if got := canonicalKey(c.typed, m, repos); got != c.want {
+		if got := canonicalKey(c.typed, m, registry); got != c.want {
 			t.Errorf("canonicalKey(%q) = %q, want %q", c.typed, got, c.want)
 		}
 	}
@@ -61,10 +61,10 @@ func TestFindExtracts(t *testing.T) {
 		"rg":       {Version: "3"},
 		"ast-grep": {Version: "4"},
 	}
-	var repos config.Registry
-	repos.Add("rg", config.RegistryEntry{Aliases: []string{"ripgrep"}})
+	var registry config.Registry
+	registry.Add("rg", config.RegistryEntry{Aliases: []string{"ripgrep"}})
 	keys := func(terms ...string) string {
-		got := findExtracts(extracts, terms, repos)
+		got := findExtracts(extracts, terms, registry)
 		names := make([]string, 0, len(got))
 		for k := range got {
 			names = append(names, k)
@@ -157,7 +157,7 @@ func TestRunList_NameFilter(t *testing.T) {
 // TestRunList_ShowsUriTypeAndTarget guards list's table columns: asset and
 // artifact were tried and dropped (asset can't be shown correctly per-row for
 // a multi-asset package — bins/fonts are discovered from the combined overlay
-// tree with no per-asset attribution kept). uri/type/target remain: where
+// tree with no per-asset attribution kept). source/type/target remain: where
 // the package comes from, what kind of thing this is, and the name the user
 // actually invokes it by.
 func TestRunList_ShowsUriTypeAndTarget(t *testing.T) {
@@ -177,11 +177,11 @@ func TestRunList_ShowsUriTypeAndTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "uri") || !strings.Contains(out, "type") || !strings.Contains(out, "target") {
-		t.Errorf("expected \"uri\"/\"type\"/\"target\" column headers:\n%s", out)
+	if !strings.Contains(out, "source") || !strings.Contains(out, "type") || !strings.Contains(out, "target") {
+		t.Errorf("expected \"source\"/\"type\"/\"target\" column headers:\n%s", out)
 	}
 	if !strings.Contains(out, "bin") || !strings.Contains(out, "fzf") || !strings.Contains(out, "junegunn") {
-		t.Errorf("expected the bin's type, shim name, and uri in the table:\n%s", out)
+		t.Errorf("expected the bin's type, shim name, and source in the table:\n%s", out)
 	}
 	if strings.Contains(out, "fzf-0.58.0-linux_amd64.tar.gz") || strings.Contains(out, "bin/fzf") {
 		t.Errorf("asset/artifact should not appear in the table:\n%s", out)

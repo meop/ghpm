@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/fakegitlab"
-	"github.com/meop/ghpm/internal/gitlab"
-	"github.com/meop/ghpm/internal/httpc"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/token"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/fakegitlab"
+	"github.com/meop/gitbin/internal/gitlab"
+	"github.com/meop/gitbin/internal/httpc"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/token"
 )
 
 const src = "gitlab.com/group/sub/tool"
@@ -28,7 +28,7 @@ var ctx = context.Background()
 func withHome(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("GHPM_TEST_HOME", dir)
+	t.Setenv("GITBIN_TEST_HOME", dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "AppData", "Local"))
@@ -298,7 +298,7 @@ func TestRateLimit(t *testing.T) {
 			if !errors.Is(err, provider.ErrRateLimited) {
 				t.Fatalf("%v", err)
 			}
-			for _, want := range []string{"gitlab.com", "resets at", "ghpm auth login gitlab.com"} {
+			for _, want := range []string{"gitlab.com", "resets at", "gitbin auth login gitlab.com"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("%q is not in %q", want, err)
 				}
@@ -402,7 +402,7 @@ func TestDownload_AWebPageIsNotTheAsset(t *testing.T) {
 	dest := t.TempDir()
 	for _, name := range []string{"html.tar.gz", "redirected.tar.gz"} {
 		err := gitlab.New().DownloadAsset(ctx, src, "v1.0.0", name, dest)
-		if err == nil || !strings.Contains(err.Error(), "ghpm auth login gitlab.com") || !strings.Contains(err.Error(), "web page") {
+		if err == nil || !strings.Contains(err.Error(), "gitbin auth login gitlab.com") || !strings.Contains(err.Error(), "web page") {
 			t.Errorf("%s: %v", name, err)
 		}
 		if _, serr := os.Stat(filepath.Join(dest, name)); serr == nil {

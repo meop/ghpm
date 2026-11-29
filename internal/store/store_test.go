@@ -10,7 +10,7 @@ import (
 func withHome(t *testing.T) string {
 	t.Helper()
 	tmp := t.TempDir()
-	t.Setenv("GHPM_TEST_HOME", tmp)
+	t.Setenv("GITBIN_TEST_HOME", tmp)
 	t.Setenv("HOME", tmp)
 	t.Setenv("USERPROFILE", tmp)
 	t.Setenv("LOCALAPPDATA", filepath.Join(tmp, "AppData", "Local"))
@@ -18,20 +18,20 @@ func withHome(t *testing.T) string {
 }
 
 func TestUserHomeDir_RefusesUnisolatedTestProcess(t *testing.T) {
-	t.Setenv("GHPM_TEST_HOME", "")
+	t.Setenv("GITBIN_TEST_HOME", "")
 	if _, err := UserHomeDir(); err == nil {
-		t.Fatal("expected test process without GHPM_TEST_HOME to be rejected")
+		t.Fatal("expected test process without GITBIN_TEST_HOME to be rejected")
 	}
 }
 
 func TestUsingTestHome(t *testing.T) {
-	t.Setenv("GHPM_TEST_HOME", "")
+	t.Setenv("GITBIN_TEST_HOME", "")
 	if UsingTestHome() {
-		t.Error("expected false with GHPM_TEST_HOME unset")
+		t.Error("expected false with GITBIN_TEST_HOME unset")
 	}
 	withHome(t)
 	if !UsingTestHome() {
-		t.Error("expected true with GHPM_TEST_HOME set")
+		t.Error("expected true with GITBIN_TEST_HOME set")
 	}
 }
 
@@ -41,7 +41,7 @@ func TestExtractsDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(home, ".ghpm", "extract")
+	want := filepath.Join(home, ".gitbin", "extract")
 	if dir != want {
 		t.Errorf("ExtractsDir() = %q, want %q", dir, want)
 	}
@@ -49,7 +49,7 @@ func TestExtractsDir(t *testing.T) {
 
 func TestAKeysDirHoldsItsVersionsItsStageAndItsVersionFile(t *testing.T) {
 	home := withHome(t)
-	key := filepath.Join(home, ".ghpm", "extract", "fzf@14")
+	key := filepath.Join(home, ".gitbin", "extract", "fzf@14")
 	for name, got := range map[string]func() (string, error){
 		key:                               func() (string, error) { return ExtractDir("fzf@14") },
 		filepath.Join(key, "version"):     func() (string, error) { return VersionFile("fzf@14") },
@@ -68,7 +68,7 @@ func TestReleaseBaseDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(home, ".ghpm", "download")
+	want := filepath.Join(home, ".gitbin", "download")
 	if dir != want {
 		t.Errorf("ReleaseBaseDir() = %q, want %q", dir, want)
 	}
@@ -94,7 +94,7 @@ func TestReleaseDir_Structure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(home, ".ghpm", "download", "github.com", "cli", "cli", "2.0.0")
+	want := filepath.Join(home, ".gitbin", "download", "github.com", "cli", "cli", "2.0.0")
 	if dir != want {
 		t.Errorf("ReleaseDir = %q, want %q", dir, want)
 	}
@@ -106,7 +106,7 @@ func TestRegistryBaseDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(home, ".ghpm", "registry")
+	want := filepath.Join(home, ".gitbin", "registry")
 	if dir != want {
 		t.Errorf("RegistryBaseDir() = %q, want %q", dir, want)
 	}
@@ -114,11 +114,11 @@ func TestRegistryBaseDir(t *testing.T) {
 
 func TestRegistryDir_Structure(t *testing.T) {
 	home := withHome(t)
-	dir, err := RegistryDir("github.com/meop/ghpm-config")
+	dir, err := RegistryDir("github.com/meop/gitbin-config")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(home, ".ghpm", "registry", "github.com", "meop", "ghpm-config")
+	want := filepath.Join(home, ".gitbin", "registry", "github.com", "meop", "gitbin-config")
 	if dir != want {
 		t.Errorf("RegistryDir = %q, want %q", dir, want)
 	}

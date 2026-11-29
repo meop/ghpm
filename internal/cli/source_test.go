@@ -12,10 +12,10 @@ import (
 	"github.com/meop/golie/manifest"
 	"github.com/meop/golie/ui"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/fakegh"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/fakegh"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/store"
 	"github.com/meop/golie/tidy"
 )
 

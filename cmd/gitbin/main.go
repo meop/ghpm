@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/meop/ghpm/internal/cli"
+	"github.com/meop/gitbin/internal/cli"
 	"github.com/meop/golie/ui"
 )
 

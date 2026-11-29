@@ -9,7 +9,7 @@ import (
 	"github.com/meop/golie/layout"
 )
 
-// Dirs abstracts the ~/.ghpm directory layout so commands can be tested with a
+// Dirs abstracts the ~/.gitbin directory layout so commands can be tested with a
 // fake filesystem. LocalDirs is the production implementation.
 type Dirs interface {
 	BinDir() (string, error)
@@ -27,7 +27,7 @@ type Dirs interface {
 
 type LocalDirs struct{}
 
-const testHomeEnv = "GHPM_TEST_HOME"
+const testHomeEnv = "GITBIN_TEST_HOME"
 
 func NewLocalDirs() *LocalDirs { return &LocalDirs{} }
 
@@ -51,7 +51,7 @@ func (*LocalDirs) RegistryBaseDir() (string, error) { return RegistryBaseDir() }
 
 // UserHomeDir returns the user's real home in production and an explicitly
 // isolated home in tests. Test binaries refuse to fall back to the real home:
-// a missed test setup must fail before it can modify ~/.ghpm or user fonts.
+// a missed test setup must fail before it can modify ~/.gitbin or user fonts.
 // The guard itself is golie's.
 func UserHomeDir() (string, error) { return home.Dir(testHomeEnv) }
 
@@ -60,24 +60,24 @@ func UserHomeDir() (string, error) { return home.Dir(testHomeEnv) }
 // every derived path under the same isolated root.
 func UsingTestHome() bool { return home.UsingTest(testHomeEnv) }
 
-// Layout is ~/.ghpm as golie lays a state directory out: bin, vendor,
+// Layout is ~/.gitbin as golie lays a state directory out: bin, vendor,
 // extract and download, with the manifest and the lock beside them. Only
-// registry/ below is ghpm's own.
+// registry/ below is gitbin's own.
 func Layout() (layout.Layout, error) {
 	home, err := UserHomeDir()
 	if err != nil {
 		return layout.Layout{}, err
 	}
-	return layout.Layout{Root: filepath.Join(home, ".ghpm")}, nil
+	return layout.Layout{Root: filepath.Join(home, ".gitbin")}, nil
 }
 
-// Dir returns the root ~/.ghpm directory path without creating it.
+// Dir returns the root ~/.gitbin directory path without creating it.
 func Dir() (string, error) {
 	l, err := Layout()
 	return l.Root, err
 }
 
-func ghpmSubDir(mkdir bool, elems ...string) (string, error) {
+func gitbinSubDir(mkdir bool, elems ...string) (string, error) {
 	base, err := Dir()
 	if err != nil {
 		return "", err
@@ -89,7 +89,7 @@ func ghpmSubDir(mkdir bool, elems ...string) (string, error) {
 	return dir, nil
 }
 
-// TokenDir holds ghpm's tokens: one owner-only file per host, named for it.
+// TokenDir holds gitbin's tokens: one owner-only file per host, named for it.
 func TokenDir() (string, error) {
 	base, err := Dir()
 	if err != nil {
@@ -104,13 +104,13 @@ func ConfigPath() (string, error) {
 	return l.ConfigPath(), err
 }
 
-// HTTPCacheDir holds the GitHub API answers ghpm keeps for its cache_ttl.
+// HTTPCacheDir holds the GitHub API answers gitbin keeps for its cache_ttl.
 func HTTPCacheDir() (string, error) {
 	l, err := Layout()
 	return l.CacheDir(), err
 }
 
-// BinDir holds ghpm itself and the shims it stamps for packages — everything
+// BinDir holds gitbin itself and the shims it stamps for packages — everything
 // meant to be on the user's PATH.
 func BinDir() (string, error) {
 	l, err := Layout()
@@ -120,7 +120,7 @@ func BinDir() (string, error) {
 	return l.BinDir()
 }
 
-// VendorDir holds the tools ghpm needs to work, not the ones it installs for
+// VendorDir holds the tools gitbin needs to work, not the ones it installs for
 // you. Nothing here belongs on PATH: it is invoked by absolute path, so a
 // vendored copy can be older, newer, or differently authenticated than the
 // same tool elsewhere on the system without either one disturbing the other.
@@ -133,7 +133,7 @@ func VendorDir() (string, error) {
 }
 
 // ShimDir holds wedge's own mallet stamper (and whatever else its release
-// ships) under vendor: a tool ghpm needs to work rather than one it installs
+// ships) under vendor: a tool gitbin needs to work rather than one it installs
 // for you.
 func ShimDir() (string, error) {
 	l, err := Layout()
@@ -181,10 +181,10 @@ func ReleaseBaseDir() (string, error) {
 // RegistryBaseDir holds the registry files, pulled and hand-placed, under
 // registry/<source>/.
 func RegistryBaseDir() (string, error) {
-	return ghpmSubDir(false, "registry")
+	return gitbinSubDir(false, "registry")
 }
 
-// SourceToRelPath converts a source URI (e.g. "github.com/owner/repo") to a
+// SourceToRelPath converts a source (e.g. "github.com/owner/repo") to a
 // relative filesystem path using the OS path separator.
 func SourceToRelPath(source string) string { return layout.SourceToRelPath(source) }
 

@@ -8,9 +8,9 @@ import (
 
 	"github.com/meop/golie/manifest"
 
-	"github.com/meop/ghpm/internal/fakegh"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/token"
+	"github.com/meop/gitbin/internal/fakegh"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/token"
 )
 
 func TestHosts_LookupOrder(t *testing.T) {
@@ -246,7 +246,7 @@ func TestHosts_ConflictedHostIsUnusable(t *testing.T) {
 // after `auth login <host>`; any other host is probed anonymously
 func TestProbe_UsesTheHostsOwnSavedToken(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("GHPM_TEST_HOME", dir)
+	t.Setenv("GITBIN_TEST_HOME", dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 	t.Setenv("GH_HOST", "")

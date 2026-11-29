@@ -3,10 +3,10 @@ package config
 import (
 	"github.com/meop/golie/manifest"
 
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/store"
 )
 
-// The manifest is golie's: ghpm and goup keep the same file, so what reads it
+// The manifest is golie's: gitbin and goup keep the same file, so what reads it
 // (list, sync, remove, tidy) reads one contract. See golie's manifest package
 // for what an entry records and why.
 type (

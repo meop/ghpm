@@ -3,11 +3,11 @@ package gh
 import (
 	"context"
 	"encoding/json"
-	"github.com/meop/ghpm/internal/fakegh"
+	"github.com/meop/gitbin/internal/fakegh"
 	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/gitbin/internal/config"
 )
 
 func TestBuildBatchQuery_Floating(t *testing.T) {

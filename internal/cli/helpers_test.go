@@ -17,11 +17,11 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/fakegh"
-	"github.com/meop/ghpm/internal/fakegitlab"
-	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/gitbin/internal/config"
+	"github.com/meop/gitbin/internal/fakegh"
+	"github.com/meop/gitbin/internal/fakegitlab"
+	"github.com/meop/gitbin/internal/provider"
+	"github.com/meop/gitbin/internal/store"
 	"github.com/meop/golie/ui"
 )
 
@@ -237,7 +237,7 @@ func TestInitCommand_EmptyRegistry(t *testing.T) {
 }
 
 func TestVerifyDigest_Match(t *testing.T) {
-	content := []byte("hello ghpm")
+	content := []byte("hello gitbin")
 	sum := sha256.Sum256(content)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
 	f, err := os.CreateTemp(t.TempDir(), "asset-*")
