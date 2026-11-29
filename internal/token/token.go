@@ -39,16 +39,25 @@ func (s Source) String() string { return s.Name }
 func (s Source) FromEnv() bool { return s.Name != "" && !s.File }
 
 // EnvNames are the environment variables that hold host's token, first
-// taking precedence. github.com has GH_TOKEN then GITHUB_TOKEN, any other
-// GitHub host GH_ENTERPRISE_TOKEN then GITHUB_ENTERPRISE_TOKEN, gitlab.com
-// GITLAB_TOKEN, and a self-managed GitLab none: its file only.
+// taking precedence: github.com has GH_TOKEN then GITHUB_TOKEN, gitlab.com
+// GITLAB_TOKEN. GH_ENTERPRISE_TOKEN then GITHUB_ENTERPRISE_TOKEN are for the one
+// GitHub Enterprise host GH_HOST names, as gh scopes them, and no other: a
+// registry or a probe can say a host speaks GitHub's API, and a token must not
+// follow it there. Every other host, a self-managed GitLab included, has its
+// file only. A provider of "" is not known yet, and gets the names of either.
 func EnvNames(host, provider string) []string {
 	switch {
 	case host == "github.com":
+		if provider == GitLab {
+			return nil
+		}
 		return []string{"GH_TOKEN", "GITHUB_TOKEN"}
 	case host == "gitlab.com":
+		if provider == GitHub {
+			return nil
+		}
 		return []string{"GITLAB_TOKEN"}
-	case provider == GitHub:
+	case provider != GitLab && host == os.Getenv("GH_HOST"):
 		return []string{"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
 	}
 	return nil
@@ -91,7 +100,6 @@ func Lookup(host, provider string) (string, Source) {
 
 // FileToken is the token in host's file, and the file's path.
 func FileToken(host string) (string, string) {
-	migrate()
 	path, err := File(host)
 	if err != nil {
 		return "", ""
@@ -106,12 +114,14 @@ func FileToken(host string) (string, string) {
 // Save keeps tok as host's token, readable by its owner alone, written by
 // rename so a reader never sees half of it. It gives the file's path.
 func Save(host, tok string) (string, error) {
-	migrate()
 	path, err := File(host)
 	if err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		if fi, serr := os.Lstat(filepath.Dir(path)); serr == nil && !fi.IsDir() {
+			return "", fmt.Errorf("%w: a file where the token directory goes, which an older ghpm kept its one token in; remove it and log in again", err)
+		}
 		return "", err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".token-*")
@@ -135,7 +145,6 @@ func Save(host, tok string) (string, error) {
 
 // Remove deletes host's token file, and says whether there was one.
 func Remove(host string) (bool, error) {
-	migrate()
 	path, err := File(host)
 	if err != nil {
 		return false, err
@@ -149,15 +158,14 @@ func Remove(host string) (bool, error) {
 
 // Hosts are the hosts that have a token file, sorted.
 func Hosts() ([]string, error) {
-	migrate()
 	dir, err := store.TokenDir()
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		return nil, nil
 	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -169,30 +177,4 @@ func Hosts() ([]string, error) {
 	}
 	slices.Sort(hosts)
 	return hosts, nil
-}
-
-// migrate moves the single token file an older ghpm kept, <state>/token, to
-// token/github.com, which is the host it was for. It does nothing once the
-// path is the directory.
-func migrate() {
-	legacy, err := store.LegacyTokenFile()
-	if err != nil {
-		return
-	}
-	fi, err := os.Lstat(legacy)
-	if err != nil || !fi.Mode().IsRegular() {
-		return
-	}
-	data, err := os.ReadFile(legacy)
-	if err != nil {
-		return
-	}
-	old := legacy + ".old"
-	if os.Rename(legacy, old) != nil {
-		return
-	}
-	defer func() { _ = os.Remove(old) }()
-	if tok := strings.TrimSpace(string(data)); tok != "" {
-		_, _ = Save("github.com", tok)
-	}
 }

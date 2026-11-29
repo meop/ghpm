@@ -37,12 +37,16 @@ ghpm auth status          # each host with a token: its provider, where the toke
 A host's token is the first of its environment variables that is set, else the file `ghpm auth login <host>` keeps in
 `~/.ghpm/token/<host>` (readable by you alone):
 
-| Host                            | Environment                                           |
-| ------------------------------- | ----------------------------------------------------- |
-| `github.com`                    | `GH_TOKEN`, then `GITHUB_TOKEN`                       |
-| GitHub Enterprise hosts         | `GH_ENTERPRISE_TOKEN`, then `GITHUB_ENTERPRISE_TOKEN` |
-| `gitlab.com`                    | `GITLAB_TOKEN`                                        |
-| Any other (self-managed GitLab) | the file only                                         |
+| Host                     | Environment                                           |
+| ------------------------ | ----------------------------------------------------- |
+| `github.com`             | `GH_TOKEN`, then `GITHUB_TOKEN`                       |
+| the host `GH_HOST` names | `GH_ENTERPRISE_TOKEN`, then `GITHUB_ENTERPRISE_TOKEN` |
+| `gitlab.com`             | `GITLAB_TOKEN`                                        |
+| Any other host           | the file only                                         |
+
+The Enterprise variables are for the one host `GH_HOST` names, as gh scopes them: a host a registry or a probe says
+speaks GitHub's API is never sent them. A token kept for an older ghpm in a single `~/.ghpm/token` file is not read;
+remove it and run `ghpm auth login`.
 
 A token is sent to the host it is for and to no other, as a Bearer token, and is dropped from a download that redirects
 elsewhere. ghpm never reads gh's or glab's own login.
@@ -213,9 +217,9 @@ path you gave it:
 - **A bare name** (`fzf`) is a registry name or alias, or something already installed, and nothing else. It is never
   looked up on a host; for a project the registry does not know, give `org/project`.
 - **`host/path`** (`github.com/junegunn/fzf`, `gitlab.com/group/subgroup/project`) is that project on that host. A first
-  part that is not a host ghpm knows but has a dot in it is probed, anonymously, to see if a GitHub Enterprise or GitLab
-  server answers there; if one does it is a host, and if not the name is read as `org/project`. A host with a port is
-  not supported.
+  part that is not a host ghpm knows but has a dot in it is probed (with that host's own kept token, if `ghpm auth
+  login` kept one, else anonymously) to see if a GitHub Enterprise or GitLab server answers there; if one does it is a
+  host, and if not the name is read as `org/project`. A host with a port is not supported.
 - **`org/project`** (`junegunn/fzf`) is first matched against the registry's sources, and when none has that path, asked
   of every known host, with a release your request (a pin included) matches. The known hosts are `github.com`,
   `gitlab.com` and then any others ghpm has been told of or has installed from, by name. One match goes straight to the

@@ -96,7 +96,7 @@ func New(t *testing.T) *Server {
 	}
 	t.Cleanup(func() { ghapi.BaseURL, ghapi.APIHost, ghapi.APIBase = base, host, apiBase })
 	t.Setenv("GH_TOKEN", Token)
-	for _, name := range []string{"GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN"} {
+	for _, name := range []string{"GH_HOST", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN"} {
 		t.Setenv(name, "")
 	}
 	return s

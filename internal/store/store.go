@@ -98,12 +98,6 @@ func TokenDir() (string, error) {
 	return filepath.Join(base, "token"), nil
 }
 
-// LegacyTokenFile is where an older ghpm kept its one GitHub token, before
-// there was a file per host.
-func LegacyTokenFile() (string, error) {
-	return TokenDir()
-}
-
 // ConfigPath is the optional config.toml of the user's preferences.
 func ConfigPath() (string, error) {
 	l, err := Layout()

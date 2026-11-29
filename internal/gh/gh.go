@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -249,17 +248,13 @@ func downloadAsset(ctx context.Context, r repoRef, tag, pattern, dest string) er
 	if err != nil {
 		return err
 	}
-	matched := 0
-	for _, a := range rel.Assets {
-		if ok, _ := path.Match(pattern, a.Name); !ok {
-			continue
-		}
-		matched++
+	matched := provider.MatchAssets(rel.Assets, pattern)
+	for _, a := range matched {
 		if err := downloadTo(ctx, r.host, r.path(fmt.Sprintf("releases/assets/%d", a.ID)), filepath.Join(dest, a.Name)); err != nil {
 			return fmt.Errorf("%s: %w", a.Name, err)
 		}
 	}
-	if matched == 0 {
+	if len(matched) == 0 {
 		return fmt.Errorf("release %s: no asset matches %q", tag, pattern)
 	}
 	return nil

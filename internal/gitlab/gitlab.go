@@ -19,6 +19,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -161,7 +162,7 @@ func release(r *gl.Release) provider.Release {
 			u = l.URL
 		}
 		name := l.Name
-		if fromURL := nameFromURL(u); !provider.ValidAssetName(name) || path.Ext(name) == "" && path.Ext(fromURL) != "" {
+		if fromURL := nameFromURL(u); !provider.ValidAssetName(name) || path.Ext(name) == "" && knownExt(fromURL) {
 			name = fromURL
 		}
 		if u == "" || !provider.ValidAssetName(name) || seen[name] {
@@ -171,6 +172,18 @@ func release(r *gl.Release) provider.Release {
 		rel.Assets = append(rel.Assets, provider.Asset{Name: name, URL: u})
 	}
 	return rel
+}
+
+// fileExts are the endings that make a URL's last part a file's name where a link's own name is a title: what ghpm
+// installs from, and what a release lists beside it. Any other (a version's ".0") is not one.
+var fileExts = []string{
+	".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2", ".tar", ".gz", ".xz", ".zst", ".bz2",
+	".zip", ".7z", ".exe", ".msi", ".deb", ".rpm", ".apk", ".appimage", ".dmg", ".pkg", ".txt",
+}
+
+func knownExt(name string) bool {
+	lower := strings.ToLower(name)
+	return slices.ContainsFunc(fileExts, func(e string) bool { return strings.HasSuffix(lower, e) })
 }
 
 func nameFromURL(u string) string {
@@ -323,17 +336,13 @@ func (*GitLab) DownloadAsset(ctx context.Context, source, tag, pattern, dest str
 	if err != nil {
 		return err
 	}
-	matched := 0
-	for _, a := range rel.Assets {
-		if ok, _ := path.Match(pattern, a.Name); !ok {
-			continue
-		}
-		matched++
+	matched := provider.MatchAssets(rel.Assets, pattern)
+	for _, a := range matched {
 		if err := s.downloadTo(ctx, a.URL, filepath.Join(dest, a.Name)); err != nil {
 			return fmt.Errorf("%s: %w", a.Name, err)
 		}
 	}
-	if matched == 0 {
+	if len(matched) == 0 {
 		return fmt.Errorf("release %s: no asset matches %q", tag, pattern)
 	}
 	return nil
@@ -352,11 +361,25 @@ func (s *session) get(ctx context.Context, u, accept string) (*http.Response, er
 		return nil, s.fail(err)
 	}
 	if resp.StatusCode < 300 {
+		if accept == "application/octet-stream" && notAFile(resp) {
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("%s answered with a web page, not the file (%s): the link may need a token that can see it, so try `ghpm auth login %s`, or the release's permissions hide it",
+				u, resp.Request.URL.Path, s.host)
+		}
 		return resp, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	return nil, s.fail(&gl.ErrorResponse{Body: data, Response: resp, Message: strings.TrimSpace(string(data))})
+}
+
+// notAFile says whether a download's final response is GitLab's sign-in page or
+// some other HTML, which a link to a private file lands on with no access
+func notAFile(resp *http.Response) bool {
+	if strings.Contains(resp.Request.URL.Path, "/users/sign_in") {
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type"))), "text/html")
 }
 
 func (s *session) downloadTo(ctx context.Context, u, file string) error {

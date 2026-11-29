@@ -26,7 +26,8 @@ func newAuthCmd() *cobra.Command {
 		Long: "A token is optional: public releases install without one, and a token lifts the host's rate limits.\n" +
 			"ghpm keeps one owner-only file per host in ~/.ghpm/token/<host>, and never reads gh's or glab's own.\n" +
 			"An environment variable comes first for the hosts it names: GH_TOKEN then GITHUB_TOKEN for github.com,\n" +
-			"GH_ENTERPRISE_TOKEN then GITHUB_ENTERPRISE_TOKEN for GitHub Enterprise hosts, GITLAB_TOKEN for gitlab.com.\n" +
+			"GITLAB_TOKEN for gitlab.com, and GH_ENTERPRISE_TOKEN then GITHUB_ENTERPRISE_TOKEN for the one GitHub\n" +
+			"Enterprise host GH_HOST names; any other host has its file only.\n" +
 			"A token goes to the host it is for, and no other. The host defaults to github.com.",
 		Args: cobra.NoArgs,
 	}
@@ -126,19 +127,19 @@ func runAuthLogin(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// authHosts are the hosts with a token: those with a file, and github.com and
-// gitlab.com when an environment variable has one.
-func authHosts() ([]string, error) {
+// authHosts are the hosts with a token: those with a file, and github.com,
+// gitlab.com and the GitHub Enterprise host GH_HOST names when an environment
+// variable has one for it.
+func (ci *cmdInit) authHosts() ([]string, error) {
 	hosts, err := token.Hosts()
 	if err != nil {
 		return nil, err
 	}
-	for _, h := range []string{"github.com", "gitlab.com"} {
-		prov := provider.GitHub
-		if h == "gitlab.com" {
-			prov = provider.GitLab
+	for _, h := range []string{"github.com", "gitlab.com", os.Getenv("GH_HOST")} {
+		if token.ValidHost(h) != nil || slices.Contains(hosts, h) {
+			continue
 		}
-		if tok, _ := token.Lookup(h, prov); tok != "" && !slices.Contains(hosts, h) {
+		if tok, _ := token.Lookup(h, ci.providerOf(h)); tok != "" {
 			hosts = append(hosts, h)
 		}
 	}
@@ -165,7 +166,7 @@ func runAuthStatus(cmd *cobra.Command, args []string) error {
 			return errSilent
 		}
 		hosts = []string{host}
-	} else if hosts, err = authHosts(); err != nil {
+	} else if hosts, err = ci.authHosts(); err != nil {
 		printFail(nil, "%v", err)
 		return errSilent
 	}

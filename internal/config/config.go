@@ -1,8 +1,12 @@
 package config
 
 import (
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 
@@ -58,10 +62,39 @@ func LoadSettings() (*Settings, error) {
 		return nil, err
 	}
 	s := defaultSettings()
-	if err := toml.Unmarshal(data, s); err != nil {
+	md, err := toml.Decode(string(data), s)
+	if err != nil {
 		return nil, err
 	}
+	if undecoded := md.Undecoded(); len(undecoded) > 0 {
+		warnUndecoded(path, undecoded)
+	}
 	return s, nil
+}
+
+// warnOut is where a settings file's unknown keys are reported; a var for tests
+var warnOut io.Writer = os.Stderr
+
+var (
+	warnedMu sync.Mutex
+	warned   = map[string]bool{}
+)
+
+// warnUndecoded says once per run, on stderr, that path has keys ghpm does not
+// know, so a stale one (repo_sources, now registry_sources) is not silently
+// ignored. Nothing is read from them.
+func warnUndecoded(path string, keys []toml.Key) {
+	warnedMu.Lock()
+	defer warnedMu.Unlock()
+	if warned[path] {
+		return
+	}
+	warned[path] = true
+	names := make([]string, len(keys))
+	for i, k := range keys {
+		names[i] = k.String()
+	}
+	_, _ = fmt.Fprintf(warnOut, "warning: %s has keys ghpm does not know, which are ignored: %s\n", path, strings.Join(names, ", "))
 }
 
 func EnsureDirs() error {

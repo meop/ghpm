@@ -120,6 +120,7 @@ func TestEnterprise_OwnToken(t *testing.T) {
 	ghe := s.Host("ghe.example.com")
 	ghe.Token = "ghe-token"
 	ghe.AddRelease("o/r", fakegh.Release{Tag: "v2.0.0"})
+	t.Setenv("GH_HOST", "ghe.example.com")
 	t.Setenv("GH_ENTERPRISE_TOKEN", "ghe-token")
 
 	rel, err := GetLatestRelease(context.Background(), "ghe.example.com/o/r")
@@ -600,5 +601,40 @@ func TestPointerHop_OnGitHub(t *testing.T) {
 	}
 	if _, err := provider.ReleaseFor(context.Background(), New(), "github.com/ggml-org/llama.cpp", ""); err == nil {
 		t.Fatal("expected an error when the pointer asset can't be fetched")
+	}
+}
+
+// the Enterprise variables are for GH_HOST's host alone: any other host that speaks GitHub's API, as a registry or a
+// probe can say of a hostile one, is sent no Authorization
+func TestEnterprise_VariablesAreForGHHostOnly(t *testing.T) {
+	s := fakeReleases(t, "v1.0.0")
+	other := s.Host("probed.example.com")
+	other.AddRelease("o/r", fakegh.Release{Tag: "v1.0.0"})
+	t.Setenv("GH_HOST", "ghe.example.com")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "ghe-token")
+	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "ghe-token")
+
+	if _, err := GetLatestRelease(context.Background(), "probed.example.com/o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if len(other.Auth) != 0 {
+		t.Errorf("a token went to a host GH_HOST does not name: %v", other.Auth)
+	}
+}
+
+// an asset's exact name is a name before it is a glob
+func TestDownloadAsset_ExactNameBeforeGlob(t *testing.T) {
+	s := fakeAPI(t)
+	odd := "tool[1]*.tar.gz"
+	s.AddRelease("owner/repo", fakegh.Release{Tag: "v1.0.0", Assets: []fakegh.Asset{{Name: odd, Body: []byte("odd")}, {Name: "tool1x.tar.gz", Body: []byte("other")}}})
+	dest := t.TempDir()
+	if err := DownloadAsset(context.Background(), src, "v1.0.0", odd, dest); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dest, odd)); string(got) != "odd" {
+		t.Errorf("%q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "tool1x.tar.gz")); err == nil {
+		t.Error("the glob reading matched a second asset")
 	}
 }

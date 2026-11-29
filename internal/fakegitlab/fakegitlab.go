@@ -35,6 +35,9 @@ type Asset struct {
 	// Redirect, when set, is where a download of the asset is sent: another
 	// server, where the token must not follow.
 	Redirect string
+	// HTML makes a download answer a web page, as a private file's link does to
+	// a visitor with no access.
+	HTML bool
 }
 
 // Link is a release link that is not one of the assets: its name, URL and type.
@@ -249,6 +252,11 @@ func (s *Server) serveDownload(w http.ResponseWriter, r *http.Request, project, 
 		for _, a := range rel.Assets {
 			if a.Name != name {
 				continue
+			}
+			if a.HTML {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = io.WriteString(w, "<html>sign in</html>")
+				return
 			}
 			if a.Redirect != "" {
 				http.Redirect(w, r, a.Redirect, http.StatusFound)

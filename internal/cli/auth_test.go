@@ -248,3 +248,31 @@ func TestAuth_EnvComesFirstAndLogoutRemovesOnlyTheFile(t *testing.T) {
 		t.Errorf("%v\n%s", err, out)
 	}
 }
+
+// for a host whose provider is not known the variables of either provider that would apply are reported, which for
+// the Enterprise ones is GH_HOST's host alone
+func TestAuth_UnknownProviderReportsEitherProvidersVariables(t *testing.T) {
+	authHome(t)
+	t.Setenv("GH_HOST", "ghe9.example.org")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "ent")
+
+	cmd, out := authCmd(t, "logout", "ghe9.example.org")
+	if err := runAuthLogout(cmd, []string{"ghe9.example.org"}); err != nil || !strings.Contains(out.String(), "GH_ENTERPRISE_TOKEN is still set") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	cmd, out = authCmd(t, "logout", "other.example.org")
+	if err := runAuthLogout(cmd, []string{"other.example.org"}); err != nil || strings.Contains(out.String(), "still set") {
+		t.Errorf("another host has no such variable: %v\n%s", err, out)
+	}
+
+	// status lists GH_HOST's host, its token being from the variable
+	probe := fakegh.NewProbe()
+	probe.GHEUser("ghe9.example.org", "ent", "gary")
+	old := provider.ProbeClient
+	provider.ProbeClient = probe.Client()
+	t.Cleanup(func() { provider.ProbeClient = old })
+	cmd, out = authCmd(t, "status")
+	if err := runAuthStatus(cmd, nil); err != nil || !strings.Contains(out.String(), "ghe9.example.org (github): logged in as gary, with the token from GH_ENTERPRISE_TOKEN") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/meop/ghpm/internal/ghapi"
 	"github.com/meop/ghpm/internal/httpc"
+	"github.com/meop/ghpm/internal/token"
 	"github.com/meop/golie/manifest"
 )
 
@@ -174,16 +175,19 @@ func (h *Hosts) Remember(m *manifest.Manifest, host string) {
 	m.Hosts[host] = manifest.Host{Provider: p}
 }
 
-// Probe asks host's APIs about the project at path, anonymously: GitLab's
+// Probe asks host's APIs about the project at path: GitLab's
 // GET /api/v4/projects/<url-encoded path>, then GitHub Enterprise's
 // GET /api/v3/repos/<path>. Whichever answers is the provider. A host neither
 // answers is ErrNoProvider; one that failed to answer (network, rate limit,
-// server error) is that failure instead, since it may only be down.
+// server error) is that failure instead, since it may only be down. It is
+// anonymous unless the host has a token of its own, which `auth login <host>`
+// kept for it (never another host's), so a private instance can be probed.
 func Probe(ctx context.Context, client *http.Client, host, path string) (string, error) {
 	if err := ValidHost(host); err != nil {
 		return "", err
 	}
-	prov, _, err := probe(ctx, client, host, "", [2]probeTarget{
+	tok, _ := token.Lookup(host, "")
+	prov, _, err := probe(ctx, client, host, tok, [2]probeTarget{
 		{GitLab, "https://" + host + "/api/v4/projects/" + url.PathEscape(path), "path_with_namespace"},
 		{GitHub, ghapi.EnterpriseAPI(host) + "repos/" + path, "full_name"},
 	})

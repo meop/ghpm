@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -134,6 +135,24 @@ func ValidAssetName(name string) bool {
 		return false
 	}
 	return filepath.Base(name) == name && !strings.ContainsAny(name, `/\`)
+}
+
+// MatchAssets are the assets of a release a download's pattern names: the one
+// whose name is the pattern exactly, or failing that those a glob reading of it
+// matches. A name with "[" or "*" in it is a name first.
+func MatchAssets(assets []Asset, pattern string) []Asset {
+	for _, a := range assets {
+		if a.Name == pattern {
+			return []Asset{a}
+		}
+	}
+	var out []Asset
+	for _, a := range assets {
+		if ok, _ := path.Match(pattern, a.Name); ok {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // ReleaseFor is the release a version asks of source: the latest for none, that

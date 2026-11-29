@@ -10,6 +10,7 @@ import (
 
 	"github.com/meop/ghpm/internal/fakegh"
 	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/ghpm/internal/token"
 )
 
 func TestHosts_LookupOrder(t *testing.T) {
@@ -238,5 +239,34 @@ func TestHosts_ConflictedHostIsUnusable(t *testing.T) {
 	}
 	if n := len(p.Calls()); n != 0 {
 		t.Errorf("a conflicted host is not probed: %v", p.Calls())
+	}
+}
+
+// a host with a token of its own is probed with it, and that host alone, so a private instance can be found
+// after `auth login <host>`; any other host is probed anonymously
+func TestProbe_UsesTheHostsOwnSavedToken(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GHPM_TEST_HOME", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("GH_HOST", "")
+	p := fakegh.NewProbe()
+	p.GitLab("private.example.org", "team/tool")
+	p.Private("private.example.org", "glpat-own")
+	p.GitLab("public.example.org", "team/tool")
+	ctx := context.Background()
+
+	if _, err := provider.Probe(ctx, p.Client(), "private.example.org", "team/tool"); !errors.Is(err, provider.ErrNoProvider) {
+		t.Errorf("a private host with no token of ours is not found: %v", err)
+	}
+	if _, err := token.Save("private.example.org", "glpat-own"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := provider.Probe(ctx, p.Client(), "private.example.org", "team/tool"); err != nil || got != provider.GitLab {
+		t.Errorf("%q, %v", got, err)
+	}
+	// the token is that host's: the fake fails any probe that sends one elsewhere
+	if got, err := provider.Probe(ctx, p.Client(), "public.example.org", "team/tool"); err != nil || got != provider.GitLab {
+		t.Errorf("%q, %v", got, err)
 	}
 }

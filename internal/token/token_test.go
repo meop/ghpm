@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
-	"github.com/meop/ghpm/internal/store"
 	"github.com/meop/ghpm/internal/token"
 )
 
@@ -17,19 +17,27 @@ func withHome(t *testing.T) string {
 	t.Setenv("GHPM_TEST_HOME", dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
-	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN"} {
+	for _, name := range []string{"GH_HOST", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN"} {
 		t.Setenv(name, "")
 	}
 	return dir
 }
 
 func TestEnvNames(t *testing.T) {
+	t.Setenv("GH_HOST", "ghe.example.com")
 	cases := []struct {
 		host, prov string
 		want       []string
 	}{
 		{"github.com", token.GitHub, []string{"GH_TOKEN", "GITHUB_TOKEN"}},
+		// the Enterprise variables are for the one host GH_HOST names, and any other has its file only
 		{"ghe.example.com", token.GitHub, []string{"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}},
+		{"ghe.example.com", "", []string{"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}},
+		{"ghe.example.com", token.GitLab, nil},
+		{"other-ghe.example.com", token.GitHub, nil},
+		{"other-ghe.example.com", "", nil},
+		{"github.com", "", []string{"GH_TOKEN", "GITHUB_TOKEN"}},
+		{"gitlab.com", "", []string{"GITLAB_TOKEN"}},
 		{"gitlab.com", token.GitLab, []string{"GITLAB_TOKEN"}},
 		{"git.example.org", token.GitLab, nil},
 		{"unknown.example.org", "", nil},
@@ -45,6 +53,7 @@ func TestEnvNames(t *testing.T) {
 // self-managed GitLab has the file alone
 func TestLookup_PrecedenceAndScope(t *testing.T) {
 	withHome(t)
+	t.Setenv("GH_HOST", "ghe.example.com")
 	for _, host := range []string{"github.com", "gitlab.com", "ghe.example.com", "git.example.org"} {
 		if _, err := token.Save(host, "file-"+host); err != nil {
 			t.Fatal(err)
@@ -69,6 +78,11 @@ func TestLookup_PrecedenceAndScope(t *testing.T) {
 	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "ent2")
 	check("ghe.example.com", token.GitHub, "ent2", "GITHUB_ENTERPRISE_TOKEN")
 	check("github.com", token.GitHub, "ght", "GH_TOKEN")
+	// another Enterprise host has its file, whatever the variables hold
+	if _, err := token.Save("ghe2.example.com", "file-ghe2"); err != nil {
+		t.Fatal(err)
+	}
+	check("ghe2.example.com", token.GitHub, "file-ghe2", "file")
 
 	t.Setenv("GITLAB_TOKEN", "glt")
 	check("gitlab.com", token.GitLab, "glt", "GITLAB_TOKEN")
@@ -144,30 +158,26 @@ func TestHostNamesAFile(t *testing.T) {
 	}
 }
 
-// the one token file an older ghpm kept is github.com's, and moves to its place
-func TestLegacyTokenFileMigrates(t *testing.T) {
-	withHome(t)
-	legacy, _ := store.LegacyTokenFile()
+// an older ghpm's single token file is not read or moved: it is in the way, and the error says so
+func TestSave_AnOlderSingleFileIsNotMigrated(t *testing.T) {
+	home := withHome(t)
+	legacy := filepath.Join(home, ".ghpm", "token")
 	if err := os.MkdirAll(filepath.Dir(legacy), 0755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(legacy, []byte("old-token\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	tok, src := token.Lookup("github.com", token.GitHub)
-	if tok != "old-token" || !src.File {
-		t.Fatalf("%q from %v", tok, src)
+	if tok, _ := token.Lookup("github.com", token.GitHub); tok != "" {
+		t.Errorf("the old file was read: %q", tok)
 	}
-	if fi, err := os.Stat(legacy); err != nil || !fi.IsDir() {
-		t.Errorf("token is not the directory now: %v", err)
+	if hosts, err := token.Hosts(); err != nil || len(hosts) != 0 {
+		t.Errorf("%v, %v", hosts, err)
 	}
-	if _, err := token.Save("gitlab.com", "x"); err != nil {
-		t.Fatal(err)
+	if _, err := token.Save("github.com", "new"); err == nil || !strings.Contains(err.Error(), "older ghpm") {
+		t.Errorf("%v", err)
 	}
-	if tok, _ := token.FileToken("github.com"); tok != "old-token" {
-		t.Errorf("%q", tok)
-	}
-	if _, err := os.Stat(legacy + ".old"); !os.IsNotExist(err) {
-		t.Errorf("the old copy is left: %v", err)
+	if data, _ := os.ReadFile(legacy); string(data) != "old-token\n" {
+		t.Errorf("the old file was changed: %q", data)
 	}
 }

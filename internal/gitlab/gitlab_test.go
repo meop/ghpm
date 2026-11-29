@@ -16,6 +16,7 @@ import (
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/fakegitlab"
 	"github.com/meop/ghpm/internal/gitlab"
+	"github.com/meop/ghpm/internal/httpc"
 	"github.com/meop/ghpm/internal/provider"
 	"github.com/meop/ghpm/internal/token"
 )
@@ -358,5 +359,96 @@ func TestUser(t *testing.T) {
 	}
 	if _, err := gitlab.New().User(ctx, "gitlab.com", ""); err == nil {
 		t.Error("no token has no user")
+	}
+}
+
+// a page answered from the kept copy still says there is a next one, so a list is read to its end across cached pages
+func TestPagination_ContinuesAcrossCachedPages(t *testing.T) {
+	s := fake(t)
+	// 150 newest-first releases: v2.x for 120 of them, then v0.x, which a pin on 0 can only find on page 2
+	for i := 29; i >= 0; i-- {
+		s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v0." + strconv.Itoa(i) + ".0"})
+	}
+	for i := 119; i >= 0; i-- {
+		s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v2." + strconv.Itoa(i) + ".0"})
+	}
+	pin, _ := config.ParseConstraint("0")
+	cached := httpc.WithTTL(ctx, time.Hour)
+
+	for i := range 2 {
+		rel, err := gitlab.New().FindLatestMatching(cached, src, pin)
+		if err != nil || rel.TagName != "v0.29.0" {
+			t.Fatalf("read %d: %+v, %v", i, rel, err)
+		}
+	}
+	if n := len(s.Calls()); n != 2 {
+		t.Errorf("%d requests: both pages were asked for once, and the second read came from the kept copies", n)
+	}
+}
+
+// a link to a private file lands on a sign-in page, which is an error and never the asset
+func TestDownload_AWebPageIsNotTheAsset(t *testing.T) {
+	s := fake(t)
+	signIn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/users/sign_in" {
+			_, _ = w.Write([]byte("plain body at the sign-in path"))
+			return
+		}
+		http.Redirect(w, r, "/users/sign_in", http.StatusFound)
+	}))
+	t.Cleanup(signIn.Close)
+	s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v1.0.0", Assets: []fakegitlab.Asset{
+		{Name: "html.tar.gz", HTML: true}, {Name: "redirected.tar.gz", Redirect: signIn.URL + "/private"}, {Name: "fine.tar.gz", Body: []byte("x")}}})
+	dest := t.TempDir()
+	for _, name := range []string{"html.tar.gz", "redirected.tar.gz"} {
+		err := gitlab.New().DownloadAsset(ctx, src, "v1.0.0", name, dest)
+		if err == nil || !strings.Contains(err.Error(), "ghpm auth login gitlab.com") || !strings.Contains(err.Error(), "web page") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, serr := os.Stat(filepath.Join(dest, name)); serr == nil {
+			t.Errorf("%s was saved", name)
+		}
+	}
+	if err := gitlab.New().DownloadAsset(ctx, src, "v1.0.0", "fine.tar.gz", dest); err != nil {
+		t.Error(err)
+	}
+}
+
+// a link's title is replaced by its URL's last part only when that is a file's name, not a version's ".0"
+func TestLinkNames_URLNameOnlyWhenItIsAFile(t *testing.T) {
+	s := fake(t)
+	s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v2.1.0", Links: []fakegitlab.Link{
+		{Name: "Linux build", URL: "https://example.org/tool/v2.1.0?os=linux", Type: "package"},
+		{Name: "Windows build", URL: "https://example.org/dl/tool%2Ewindows.zip?x=1", Type: "package"},
+		{Name: "Mac build", URL: "https://example.org/dl/tool.AppImage", Type: "package"},
+	}})
+	rel, err := gitlab.New().GetLatestRelease(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, a := range rel.Assets {
+		names = append(names, a.Name)
+	}
+	if got := strings.Join(names, "|"); got != "Linux build|tool.windows.zip|tool.AppImage" {
+		t.Errorf("%q", got)
+	}
+}
+
+// an asset's exact name is a name before it is a glob
+func TestDownloadAsset_ExactNameBeforeGlob(t *testing.T) {
+	s := fake(t)
+	odd := "tool[1]*.tar.gz"
+	s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v1.0.0", Assets: []fakegitlab.Asset{
+		{Name: odd, Body: []byte("odd")}, {Name: "tool1x.tar.gz", Body: []byte("other")}}})
+	dest := t.TempDir()
+	if err := gitlab.New().DownloadAsset(ctx, src, "v1.0.0", odd, dest); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dest, odd)); string(got) != "odd" {
+		t.Errorf("%q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "tool1x.tar.gz")); err == nil {
+		t.Error("the glob reading matched a second asset")
 	}
 }

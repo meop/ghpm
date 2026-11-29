@@ -85,32 +85,32 @@ itself enough to publish a real public release within about a minute.
 - `internal/cli/` — subcommands; `helpers.go` has shared shim-naming and confirm logic; `auth.go` is `auth
   login|status|logout [host]` (the token is read from the terminal or stdin, never argv, and kept only once the host's
   provider has taken it)
-- `internal/config/` — manifest (JSON; golie's: `Sources`, `Extracts` and `Hosts`), settings (`config.toml`,
-  `registry_sources`), the registry (`registry.go`: every `*.toml` under `registry/`, each with only `pkg` and `host`
-  tables — `[pkg.<name>]` with `source`, `descr` and optional `aliases`, `[host."<h>"]` with `provider`;
-  `parseRegistryFile` refuses any other key, a missing `source` or a provider that is not `github`/`gitlab`, since the
-  registry and ghpm change together; `LoadRegistry` merges the files into a `Registry` — a name's distinct sources in
-  file order, the hosts the files agree on, and a `HostConflict` for each host they do not), bare-name resolution
-  (`CanonicalName`, `LookupSources`), the two name-matching primitives (`match.go`: `SameName`, `WordStartsWith`),
-  semver, file locking
+- `internal/config/` — manifest (JSON; golie's: `Sources`, `Extracts` and `Hosts`), settings (`config.toml`, whose
+  unknown keys are warned of once on stderr and ignored, `registry_sources`), the registry (`registry.go`: every
+  `*.toml` under `registry/`, each with only `pkg` and `host` tables — `[pkg.<name>]` with `source`, `descr` and
+  optional `aliases`, `[host."<h>"]` with `provider`; `parseRegistryFile` refuses any other key, a missing `source` or a
+  provider that is not `github`/`gitlab`, since the registry and ghpm change together; `LoadRegistry` merges the files
+  into a `Registry` — a name's distinct sources in file order, the hosts the files agree on, and a `HostConflict` for
+  each host they do not), bare-name resolution (`CanonicalName`, `LookupSources`), the two name-matching primitives
+  (`match.go`: `SameName`, `WordStartsWith`), semver, file locking
 - `internal/provider/` — what ghpm asks of a release host, in **full sources** (`github.com/sharkdp/bat`,
   `gitlab.com/group/subgroup/project`; `SplitSource` gives host and path, a path of two or more components). The
   `Provider` interface and the shared `Release`, `Asset`, `BatchItem` and `BatchResult` types; `ReleaseFor` (the release
   a version asks of a source); the errors a lookup is read by (`ErrNotFound` and `ErrNoMatch` are _absent_, see
   `Absent`; a rate limit or any other is the host _failing_). `hosts.go`: `Hosts` answers which provider a host speaks,
   in this order — built in (`github.com` is GitHub, `gitlab.com` is GitLab), registry `[host]`, manifest `host`, then a
-  **probe** (anonymous: GitLab's `GET /api/v4/projects/<url-encoded path>`, then GitHub Enterprise's `GET
-  /api/v3/repos/<path>`, or `api.<tenant>.ghe.com` for a GHE.com tenant; `ProbeClient` is the injectable HTTP client).
-  The first three are a **known host**; `Order()` is the fixed host order (`github.com`, `gitlab.com`, then the others
-  by name) that decides only a pick's rows and what `-y` takes. A probe lasts for the run; `Remember` copies it into the
-  manifest's `host` map only for a host something was just installed from, and never for a built-in or registry host. A
-  host with a port is turned away (`ValidHost`); `ProbeUser` is the same probe by token (`GET /api/v4/user`, then
-  `/api/v3/user`) for a host not yet known, as `auth login` makes it. `router.go`: `Router` is the one `Provider` the
-  commands hold; it sends each call to the provider its source's host speaks, and a batch to each provider in one call;
-  `Login` gives the provider and the user a token belongs to on a host. `pointer.go`: `ResolvePointer`. `checksum.go`:
-  the one `sha256sum`-format parser (`ParseChecksums`: `<hex>  <name>` and `<hex> *<name>`), `IsChecksumFile`, and
-  `DigestChecksums` for a provider whose API gives digests. `provider.go` also has the selection both providers share
-  (`TagForVersion`, `BestMatching`).
+  **probe** (anonymous unless the host has a token file of its own, which only it is sent: GitLab's `GET
+  /api/v4/projects/<url-encoded path>`, then GitHub Enterprise's `GET /api/v3/repos/<path>`, or `api.<tenant>.ghe.com`
+  for a GHE.com tenant; `ProbeClient` is the injectable HTTP client). The first three are a **known host**; `Order()` is
+  the fixed host order (`github.com`, `gitlab.com`, then the others by name) that decides only a pick's rows and what
+  `-y` takes. A probe lasts for the run; `Remember` copies it into the manifest's `host` map only for a host something
+  was just installed from, and never for a built-in or registry host. A host with a port is turned away (`ValidHost`);
+  `ProbeUser` is the same probe by token (`GET /api/v4/user`, then `/api/v3/user`) for a host not yet known, as `auth
+  login` makes it. `router.go`: `Router` is the one `Provider` the commands hold; it sends each call to the provider its
+  source's host speaks, and a batch to each provider in one call; `Login` gives the provider and the user a token
+  belongs to on a host. `pointer.go`: `ResolvePointer`. `checksum.go`: the one `sha256sum`-format parser
+  (`ParseChecksums`: `<hex>  <name>` and `<hex> *<name>`), `IsChecksumFile`, and `DigestChecksums` for a provider whose
+  API gives digests. `provider.go` also has the selection both providers share (`TagForVersion`, `BestMatching`).
 - `internal/resolve/` — what a typed name means, shared by `add`, `info`, `download` and `find` (rules under **Name
   matching**): `Resolver.Resolve` gives an `Outcome` (matches in host order, the hosts that failed, every host's
   `HostResult`); `Resolver.Find` is the same for a reading command.
@@ -123,7 +123,10 @@ itself enough to publish a real public release within about a minute.
   skipped by the latest and by a pin (an exact tag still names one). The latest is the first stable of the list (not
   `permalink/latest`, which would not skip prereleases). `Checksums` reads every release asset `IsChecksumFile` names
   (`checksums.txt`, `SHA256SUMS`) with the shared `sha256sum` parser. Batches run through a bounded pool (`workers`).
-  Downloads are plain GETs of the link URL through the same client, so a token follows only to the link's own host.
+  Downloads are plain GETs of the link URL through the same client, so a token follows only to the link's own host; a
+  final response that is HTML or lands on `/users/sign_in` is an error, never the asset. A link's name is its URL's last
+  part only when that ends in a known file extension (`fileExts`). `provider.MatchAssets` picks the assets a download
+  names: an exact name first, a glob only when none is.
 - `internal/gh/` — the GitHub provider (`GitHub`, for github.com and GitHub Enterprise hosts): listing, picking,
   fetching and downloading releases, through `internal/ghapi`. A source is `host/owner/repo` and the host picks the API.
   A batch of update checks goes to GraphQL for github.com when there is a token, and otherwise, and for every other
@@ -151,16 +154,20 @@ itself enough to publish a real public release within about a minute.
   requests remaining and a reset time, and cleared at the reset), sends the token as `Authorization: Bearer` only to the
   API's own authority (host and port; it removes any `Authorization` it was handed), and keeps `GET` answers under
   `~/.ghpm/cache/etag` to ask again with `If-None-Match`, answering a `304` from the kept body; an answer younger than
-  the context's `WithTTL` is used without asking, and a download (`Accept: application/octet-stream`) is never kept.
-  `CheckRedirect` strips `Authorization` from a redirect to another host and refuses one from https to http.
-  `errors.go`: `ErrRateLimited`, `ErrAuthFailed`, `ErrNotFound`, `RateLimitError` (names the host, the reset time, and
-  `ghpm auth login <host>` when no token was sent), `ResetTime` (`Retry-After`, GitHub's `X-RateLimit-Reset`, GitLab's
-  `RateLimit-Reset`) and `StatusError`, which both providers read a failed response through.
+  the context's `WithTTL` is used without asking, replaying the pagination headers (`X-Next-Page`, `Link`, ...) and the
+  ETag it kept with the body, and a download (`Accept: application/octet-stream`) is never kept. `CheckRedirect` strips
+  `Authorization` from a redirect to another host and refuses one from https to http. `errors.go`: `ErrRateLimited`,
+  `ErrAuthFailed`, `ErrNotFound`, `RateLimitError` (names the host, the reset time, and `ghpm auth login <host>` when no
+  token was sent), `ResetTime` (`Retry-After`, GitHub's `X-RateLimit-Reset`, GitLab's `RateLimit-Reset`) and
+  `StatusError`, which both providers read a failed response through.
 - `internal/token/` — a host's token: `Lookup(host, provider)` is the first set environment variable for it (`EnvNames`:
-  github.com `GH_TOKEN`, `GITHUB_TOKEN`; GitHub Enterprise `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`; gitlab.com
-  `GITLAB_TOKEN`; a self-managed GitLab none), else the file `~/.ghpm/token/<host>` (`store.TokenDir`). `Save` writes
-  the file 0600 in a 0700 directory by rename, `Remove`, `Hosts` lists the files. The single `token` file of an older
-  ghpm is moved to `token/github.com` on first use. A host that cannot name a file (separators, a colon) is refused.
+  github.com `GH_TOKEN`, `GITHUB_TOKEN`; gitlab.com `GITLAB_TOKEN`; `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`
+  only for the host `GH_HOST` names, as gh scopes them, since a registry or a probe can say any host speaks GitHub's
+  API; every other host none; a provider of "" is a host not yet known, which gets either's), else the file
+  `~/.ghpm/token/<host>` (`store.TokenDir`). `Save` writes the file 0600 in a 0700 directory by rename, `Remove`,
+  `Hosts` lists the files. There is no migration of the single `token` file of an older ghpm: it is in the way of the
+  directory, `Save` says so, and `auth login` makes the new one. A host that cannot name a file (separators, a colon) is
+  refused.
 - `internal/fakegh/` — a fake GitHub API on `httptest` for tests: releases and assets, repo files and GraphQL, answered
   from what the test sets, with `Fail` (and `FailHeaders`, for a rate limit's or a redirect's) to inject an answer.
   `New` points `ghapi` at it with a token in `GH_TOKEN` (and clears the other token variables); it takes that token as a

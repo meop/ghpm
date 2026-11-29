@@ -25,6 +25,9 @@ type probeHost struct {
 	// users are the token and login the host's GET /api/v4/user (gitlab) and
 	// GET /api/v3/user (ghe) answer for
 	gitlabUser, gheUser [2]string
+	// private is the token that host's projects answer to: with it they are
+	// there, without it they are 404, as a private instance's are
+	private string
 }
 
 // NewProbe is a Probe that knows no host.
@@ -64,6 +67,10 @@ func (p *Probe) GitLabUser(host, tok, login string) { p.host(host).gitlabUser = 
 // GHEUser makes host's GET /api/v3/user answer a Bearer token with its login.
 func (p *Probe) GHEUser(host, tok, login string) { p.host(host).gheUser = [2]string{tok, login} }
 
+// Private makes host's projects answer only a Bearer tok, and no other request
+// of it may carry a token.
+func (p *Probe) Private(host, tok string) { p.host(host).private = tok }
+
 // Up makes host answer, 404 to everything: a host neither provider is on.
 func (p *Probe) Up(host string) { p.host(host) }
 
@@ -84,9 +91,6 @@ func (p *Probe) Client() *http.Client { return &http.Client{Transport: p} }
 // RoundTrip answers as the host asked would.
 func (p *Probe) RoundTrip(req *http.Request) (*http.Response, error) {
 	auth := req.Header.Get("Authorization")
-	if p := req.URL.EscapedPath(); auth != "" && p != "/api/v4/user" && p != "/api/v3/user" {
-		return nil, fmt.Errorf("probe sent a token to %s", req.URL.Host)
-	}
 	p.mu.Lock()
 	p.calls = append(p.calls, req.URL.Host+" "+req.URL.EscapedPath())
 	h, ok := p.hosts[req.URL.Host]
@@ -94,10 +98,16 @@ func (p *Probe) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !ok {
 		return nil, fmt.Errorf("dial tcp: lookup %s: no such host", req.URL.Host)
 	}
+	if path := req.URL.EscapedPath(); auth != "" && path != "/api/v4/user" && path != "/api/v3/user" && (h.private == "" || auth != "Bearer "+h.private) {
+		return nil, fmt.Errorf("probe sent a token to %s", req.URL.Host)
+	}
 	if h.status != 0 {
 		return reply(req, h.status, `{"message":"unavailable"}`), nil
 	}
 	path := req.URL.EscapedPath()
+	if h.private != "" && auth != "Bearer "+h.private && path != "/api/v4/user" && path != "/api/v3/user" {
+		return reply(req, 404, `{"message":"404 Project Not Found"}`), nil
+	}
 	user := func(u [2]string, field string) *http.Response {
 		if u[0] == "" || auth != "Bearer "+u[0] {
 			return reply(req, 401, `{"message":"401 Unauthorized"}`)

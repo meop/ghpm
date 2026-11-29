@@ -23,8 +23,11 @@ func toolArchive(t *testing.T, name string) (file string, body []byte) {
 	exe := name
 	// what discovery takes for an executable on this platform
 	content := []byte("\x7fELF-bin")
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		content = []byte{0xcf, 0xfa, 0xed, 0xfe, 'b', 'i', 'n'}
+	case "windows":
+		content = []byte("MZ-bin")
 	}
 	var buf bytes.Buffer
 	if runtime.GOOS == "windows" {

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -421,7 +422,10 @@ func TestSettings_RegistrySources(t *testing.T) {
 	if got := s.Sources(); !slices.Equal(got, []string{"github.com/o/a", "github.com/o/b"}) {
 		t.Errorf("registry_sources = %v", got)
 	}
-	// the old key is not read
+	// the old key is not read, and is said to be unknown, once
+	var warning bytes.Buffer
+	warnOut = &warning
+	t.Cleanup(func() { warnOut = os.Stderr })
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("repo_sources = [\"github.com/o/a\"]\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -431,5 +435,11 @@ func TestSettings_RegistrySources(t *testing.T) {
 	}
 	if got := s.Sources(); !slices.Equal(got, []string{"github.com/meop/ghpm-config"}) {
 		t.Errorf("repo_sources was read: %v", got)
+	}
+	if _, err := LoadSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if got := warning.String(); strings.Count(got, "repo_sources") != 1 || !strings.Contains(got, filepath.Join(dir, "config.toml")) {
+		t.Errorf("want one warning naming the file and the key: %q", got)
 	}
 }

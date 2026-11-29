@@ -147,11 +147,16 @@ func (t *transport) cacheable(req *http.Request) bool {
 	return t.o.CacheDir != "" && req.Method == http.MethodGet && !strings.Contains(req.Header.Get("Accept"), "octet-stream")
 }
 
+// replayed are the response headers a kept answer gives back with its body:
+// pagination, which a caller reads to go on to the next page, and the ETag.
+var replayed = []string{"X-Next-Page", "X-Prev-Page", "X-Page", "X-Per-Page", "X-Total", "X-Total-Pages", "Link", "Etag"}
+
 type entry struct {
-	ETag        string    `json:"etag"`
-	ContentType string    `json:"content_type"`
-	Saved       time.Time `json:"saved"`
-	Body        []byte    `json:"body"`
+	Header      http.Header `json:"header,omitempty"`
+	ETag        string      `json:"etag"`
+	ContentType string      `json:"content_type"`
+	Saved       time.Time   `json:"saved"`
+	Body        []byte      `json:"body"`
 }
 
 func (t *transport) path(req *http.Request) string {
@@ -195,11 +200,23 @@ func (t *transport) store(path string, e *entry) {
 	_ = os.Rename(tmp.Name(), path)
 }
 
+// keep is the headers of h that a kept answer replays
+func keep(h http.Header) http.Header {
+	out := http.Header{}
+	for _, name := range replayed {
+		if v := h.Values(name); len(v) > 0 {
+			out[http.CanonicalHeaderKey(name)] = v
+		}
+	}
+	return out
+}
+
 func answer(req *http.Request, e *entry, h http.Header) *http.Response {
 	out := http.Header{}
 	maps.Copy(out, h)
 	out.Del("Content-Length")
 	out.Set("Content-Type", e.ContentType)
+	maps.Copy(out, e.Header)
 	out.Set("Etag", e.ETag)
 	return &http.Response{
 		Status:        "200 OK",
@@ -231,6 +248,10 @@ func (t *transport) conditional(req *http.Request) (*http.Response, error) {
 	case resp.StatusCode == http.StatusNotModified && e != nil:
 		_ = resp.Body.Close()
 		e.Saved = time.Now()
+		if e.Header == nil {
+			e.Header = http.Header{}
+		}
+		maps.Copy(e.Header, keep(resp.Header))
 		t.store(path, e)
 		return answer(req, e, resp.Header), nil
 	case resp.StatusCode == http.StatusOK && resp.Header.Get("Etag") != "":
@@ -248,7 +269,7 @@ func (t *transport) conditional(req *http.Request) (*http.Response, error) {
 		}
 		_ = resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(body))
-		t.store(path, &entry{ETag: resp.Header.Get("Etag"), ContentType: resp.Header.Get("Content-Type"), Saved: time.Now(), Body: body})
+		t.store(path, &entry{Header: keep(resp.Header), ETag: resp.Header.Get("Etag"), ContentType: resp.Header.Get("Content-Type"), Saved: time.Now(), Body: body})
 	}
 	return resp, nil
 }
