@@ -4,6 +4,7 @@ package gh
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/ghapi"
+	"github.com/meop/gitbin/internal/httpc"
 	"github.com/meop/gitbin/internal/provider"
 )
 
@@ -112,7 +114,19 @@ func ListReleases(ctx context.Context, source string) ([]Release, error) {
 	return listReleases(ctx, r, 200)
 }
 
+// listReleases lists up to limit releases, newest first. GitHub can time out
+// building a page of a project whose releases are large (openai/codex), so a
+// server error starts over with pages half the size, down to minPerPage.
 func listReleases(ctx context.Context, r repoRef, limit int) ([]Release, error) {
+	for size := perPage; ; size /= 2 {
+		releases, err := listReleasesBy(ctx, r, limit, size)
+		if err == nil || !errors.Is(err, httpc.ErrServer) || size/2 < minPerPage {
+			return releases, err
+		}
+	}
+}
+
+func listReleasesBy(ctx context.Context, r repoRef, limit, perPage int) ([]Release, error) {
 	var releases []Release
 	for page := 1; len(releases) < limit; page++ {
 		var got []restRelease
@@ -137,6 +151,9 @@ func listReleases(ctx context.Context, r repoRef, limit int) ([]Release, error) 
 
 // perPage is the most releases GitHub lists in one page
 const perPage = 100
+
+// minPerPage is the smallest page listReleases falls back to
+const minPerPage = 25
 
 // restRelease is a release as GitHub's REST API spells it
 type restRelease struct {
