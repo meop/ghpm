@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/meop/gitbin/internal/token"
@@ -155,29 +154,5 @@ func TestHostNamesAFile(t *testing.T) {
 		if _, err := token.Save(bad, "x"); err == nil {
 			t.Errorf("a token was kept for %q", bad)
 		}
-	}
-}
-
-// an older gitbin's single token file is not read or moved: it is in the way, and the error says so
-func TestSave_AnOlderSingleFileIsNotMigrated(t *testing.T) {
-	home := withHome(t)
-	legacy := filepath.Join(home, ".gitbin", "token")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacy, []byte("old-token\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if tok, _ := token.Lookup("github.com", token.GitHub); tok != "" {
-		t.Errorf("the old file was read: %q", tok)
-	}
-	if hosts, err := token.Hosts(); err != nil || len(hosts) != 0 {
-		t.Errorf("%v, %v", hosts, err)
-	}
-	if _, err := token.Save("github.com", "new"); err == nil || !strings.Contains(err.Error(), "older gitbin") {
-		t.Errorf("%v", err)
-	}
-	if data, _ := os.ReadFile(legacy); string(data) != "old-token\n" {
-		t.Errorf("the old file was changed: %q", data)
 	}
 }

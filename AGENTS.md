@@ -165,9 +165,7 @@ itself enough to publish a real public release within about a minute.
   only for the host `GH_HOST` names, as gh scopes them, since a registry or a probe can say any host speaks GitHub's
   API; every other host none; a provider of "" is a host not yet known, which gets either's), else the file
   `~/.gitbin/token/<host>` (`store.TokenDir`). `Save` writes the file 0600 in a 0700 directory by rename, `Remove`,
-  `Hosts` lists the files. There is no migration of the single `token` file of an older gitbin: it is in the way of the
-  directory, `Save` says so, and `auth login` makes the new one. A host that cannot name a file (separators, a colon) is
-  refused.
+  `Hosts` lists the files. A host that cannot name a file (separators, a colon) is refused.
 - `internal/fakegh/` — a fake GitHub API on `httptest` for tests: releases and assets, repo files and GraphQL, answered
   from what the test sets, with `Fail` (and `FailHeaders`, for a rate limit's or a redirect's) to inject an answer.
   `New` points `ghapi` at it with a token in `GH_TOKEN` (and clears the other token variables); it takes that token as a

@@ -119,9 +119,6 @@ func Save(host, tok string) (string, error) {
 		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		if fi, serr := os.Lstat(filepath.Dir(path)); serr == nil && !fi.IsDir() {
-			return "", fmt.Errorf("%w: a file where the token directory goes, which an older gitbin kept its one token in; remove it and log in again", err)
-		}
 		return "", err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".token-*")

@@ -45,8 +45,7 @@ A host's token is the first of its environment variables that is set, else the f
 | Any other host           | the file only                                         |
 
 The Enterprise variables are for the one host `GH_HOST` names, as gh scopes them: a host a registry or a probe says
-speaks GitHub's API is never sent them. A token kept for an older gitbin in a single `~/.gitbin/token` file is not read;
-remove it and run `gitbin auth login`.
+speaks GitHub's API is never sent them.
 
 A token is sent to the host it is for and to no other, as a Bearer token, and is dropped from a download that redirects
 elsewhere. gitbin never reads gh's or glab's own login.
