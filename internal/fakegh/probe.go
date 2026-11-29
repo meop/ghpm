@@ -22,6 +22,9 @@ type Probe struct {
 type probeHost struct {
 	gitlab, ghe map[string]bool
 	status      int
+	// users are the token and login the host's GET /api/v4/user (gitlab) and
+	// GET /api/v3/user (ghe) answer for
+	gitlabUser, gheUser [2]string
 }
 
 // NewProbe is a Probe that knows no host.
@@ -55,6 +58,12 @@ func (p *Probe) GHE(host string, repos ...string) {
 	}
 }
 
+// GitLabUser makes host's GET /api/v4/user answer a Bearer token with its login.
+func (p *Probe) GitLabUser(host, tok, login string) { p.host(host).gitlabUser = [2]string{tok, login} }
+
+// GHEUser makes host's GET /api/v3/user answer a Bearer token with its login.
+func (p *Probe) GHEUser(host, tok, login string) { p.host(host).gheUser = [2]string{tok, login} }
+
 // Up makes host answer, 404 to everything: a host neither provider is on.
 func (p *Probe) Up(host string) { p.host(host) }
 
@@ -74,7 +83,8 @@ func (p *Probe) Client() *http.Client { return &http.Client{Transport: p} }
 
 // RoundTrip answers as the host asked would.
 func (p *Probe) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Header.Get("Authorization") != "" {
+	auth := req.Header.Get("Authorization")
+	if p := req.URL.EscapedPath(); auth != "" && p != "/api/v4/user" && p != "/api/v3/user" {
 		return nil, fmt.Errorf("probe sent a token to %s", req.URL.Host)
 	}
 	p.mu.Lock()
@@ -88,7 +98,21 @@ func (p *Probe) RoundTrip(req *http.Request) (*http.Response, error) {
 		return reply(req, h.status, `{"message":"unavailable"}`), nil
 	}
 	path := req.URL.EscapedPath()
+	user := func(u [2]string, field string) *http.Response {
+		if u[0] == "" || auth != "Bearer "+u[0] {
+			return reply(req, 401, `{"message":"401 Unauthorized"}`)
+		}
+		return reply(req, 200, fmt.Sprintf(`{%q:%q}`, field, u[1]))
+	}
 	switch {
+	case path == "/api/v4/user":
+		if h.gitlabUser[0] != "" {
+			return user(h.gitlabUser, "username"), nil
+		}
+	case path == "/api/v3/user":
+		if h.gheUser[0] != "" {
+			return user(h.gheUser, "login"), nil
+		}
 	case strings.HasPrefix(path, "/api/v4/projects/"):
 		name, _ := url.PathUnescape(strings.TrimPrefix(path, "/api/v4/projects/"))
 		if h.gitlab[name] {

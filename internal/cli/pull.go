@@ -8,7 +8,6 @@ import (
 	"github.com/meop/golie/vendored"
 
 	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/ghapi"
 )
 
 func newPullCmd() *cobra.Command {
@@ -49,10 +48,6 @@ func runPull(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	if err := ghapi.EnsureToken(); err != nil {
-		printFail(cfg, "%v", err)
-		return errSilent
-	}
 	syncResults, err := config.RefreshRegistry(func(source, path string) { fetching(config.RegistryLabel(source))(path) })
 	if syncResults == nil && err != nil {
 		// RefreshRegistry returns (nil, err) only when it can't even load settings

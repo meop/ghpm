@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/meop/ghpm/internal/ghapi"
+	"github.com/meop/ghpm/internal/httpc"
 	"github.com/meop/golie/manifest"
 )
 
@@ -144,6 +145,16 @@ func (h *Hosts) Provider(ctx context.Context, host, path string) (string, error)
 	return p, nil
 }
 
+// Found keeps what a probe found for host for this run.
+func (h *Hosts) Found(host, provider string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.probed == nil {
+		h.probed = map[string]string{}
+	}
+	h.probed[host] = provider
+}
+
 // Remember records in m the provider a probe found for host, so the next run
 // does not probe again. It is for a host something was installed from: a host
 // that is already known, or was never probed, is left out.
@@ -172,55 +183,86 @@ func Probe(ctx context.Context, client *http.Client, host, path string) (string,
 	if err := ValidHost(host); err != nil {
 		return "", err
 	}
-	var failed error
-	for _, c := range []struct {
-		provider, url, field string
-	}{
+	prov, _, err := probe(ctx, client, host, "", [2]probeTarget{
 		{GitLab, "https://" + host + "/api/v4/projects/" + url.PathEscape(path), "path_with_namespace"},
 		{GitHub, ghapi.EnterpriseAPI(host) + "repos/" + path, "full_name"},
-	} {
-		ok, err := probeOne(ctx, client, c.url, c.field)
-		if ok {
-			return c.provider, nil
+	})
+	return prov, err
+}
+
+// ProbeUser is Probe for a host with no project in hand: it asks GitLab's
+// GET /api/v4/user, then GitHub Enterprise's GET /api/v3/user, with tok sent
+// to host alone, and gives the provider that answers with the token's user.
+func ProbeUser(ctx context.Context, client *http.Client, host, tok string) (provider, login string, err error) {
+	if err := ValidHost(host); err != nil {
+		return "", "", err
+	}
+	return probe(ctx, client, host, tok, [2]probeTarget{
+		{GitLab, "https://" + host + "/api/v4/user", "username"},
+		{GitHub, ghapi.EnterpriseAPI(host) + "user", "login"},
+	})
+}
+
+type probeTarget struct{ provider, url, field string }
+
+func probe(ctx context.Context, client *http.Client, host, tok string, targets [2]probeTarget) (string, string, error) {
+	var failed error
+	for _, c := range targets {
+		val, err := probeOne(ctx, client, c.url, c.field, tok)
+		if val != "" {
+			return c.provider, val, nil
 		}
 		if err != nil && failed == nil {
 			failed = err
 		}
 	}
 	if failed != nil {
-		return "", fmt.Errorf("%s: %w", host, failed)
+		return "", "", fmt.Errorf("%s: %w", host, failed)
 	}
-	return "", fmt.Errorf("%s: %w", host, ErrNoProvider)
+	return "", "", fmt.Errorf("%s: %w", host, ErrNoProvider)
 }
 
-// probeOne GETs u and says whether a JSON object with field answered: ok when
-// it did, an error only when the host failed to answer rather than say no.
-func probeOne(ctx context.Context, client *http.Client, u, field string) (bool, error) {
+// probeOne GETs u, with tok as a Bearer when there is one, and gives the string
+// field of the JSON object that answered, "" when none did; an error only when
+// the host failed to answer rather than say no.
+func probeOne(ctx context.Context, client *http.Client, u, field, tok string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "ghpm")
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	client = noRedirectToken(client)
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch {
 	case resp.StatusCode == http.StatusOK:
 		var body map[string]any
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-			return false, nil
+			return "", nil
 		}
 		s, _ := body[field].(string)
-		return s != "", nil
+		return s, nil
 	case resp.StatusCode == http.StatusTooManyRequests,
 		resp.StatusCode == http.StatusForbidden && resp.Header.Get("RateLimit-Remaining") == "0",
 		resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0":
-		return false, fmt.Errorf("%w: HTTP %d (%s)", ErrRateLimited, resp.StatusCode, resp.Request.URL.Path)
+		return "", &httpc.RateLimitError{Host: req.URL.Host, Reset: httpc.ResetTime(resp.Header, time.Now()), Token: tok != ""}
 	case resp.StatusCode >= 500:
-		return false, fmt.Errorf("HTTP %d (%s)", resp.StatusCode, resp.Request.URL.Path)
+		return "", fmt.Errorf("HTTP %d (%s)", resp.StatusCode, resp.Request.URL.Path)
 	}
-	return false, nil
+	return "", nil
+}
+
+// noRedirectToken is client with the redirect rule that keeps a token on its
+// host.
+func noRedirectToken(client *http.Client) *http.Client {
+	c := *client
+	c.CheckRedirect = httpc.CheckRedirect
+	return &c
 }

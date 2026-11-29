@@ -14,7 +14,6 @@ import (
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/ghapi"
 	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/golie/vers"
 )
 
 type (
@@ -53,6 +52,16 @@ func (*GitHub) ListReleases(ctx context.Context, source string) ([]Release, erro
 
 func (*GitHub) DownloadAsset(ctx context.Context, source, tag, pattern, dest string) error {
 	return DownloadAsset(ctx, source, tag, pattern, dest)
+}
+
+// Checksums are the digests the API gives the assets themselves: gh's
+// own, with no checksum list to read.
+func (*GitHub) Checksums(_ context.Context, _ string, _ Release, assets []Asset) (map[string]string, error) {
+	return provider.DigestChecksums(assets), nil
+}
+
+func (*GitHub) User(ctx context.Context, host, tok string) (string, error) {
+	return ghapi.User(ctx, host, tok)
 }
 
 func (*GitHub) BatchLatestVersions(ctx context.Context, items []BatchItem, cacheTTL string) []BatchResult {
@@ -170,7 +179,7 @@ func GetLatestRelease(ctx context.Context, source string) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
-	return resolvePointerRelease(ctx, r, rel)
+	return rel, nil
 }
 
 // GetReleaseByTag fetches the release a tag or a version names. A real tag, as sync passes the latest it found, is
@@ -182,7 +191,7 @@ func GetReleaseByTag(ctx context.Context, source, tag string) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
-	rel, err := getReleaseView(ctx, r, tag)
+	rel, err := viewRelease(ctx, r, tag)
 	if err == nil {
 		return rel, nil
 	}
@@ -190,43 +199,15 @@ func GetReleaseByTag(ctx context.Context, source, tag string) (Release, error) {
 	if listErr != nil {
 		return Release{}, listErr
 	}
-	match, ok := tagForVersion(releases, tag)
+	match, ok := provider.TagForVersion(releases, tag)
 	if !ok {
 		return Release{}, err
 	}
-	return getReleaseView(ctx, r, match)
+	return viewRelease(ctx, r, match)
 }
 
 // releaseLookupLimit is how far back a version is looked for: a repo cutting prereleases daily still reaches years
 const releaseLookupLimit = 1000
-
-// tagForVersion is the tag in releases that is ver under any prefix, preferring the prefix the latest stable release
-// has
-func tagForVersion(releases []Release, ver string) (string, bool) {
-	want := vers.Normalize(ver)
-	latest := ""
-	for _, r := range releases {
-		if !r.IsPrerelease {
-			latest = tagPrefix(r.TagName)
-			break
-		}
-	}
-	var found []string
-	for _, r := range releases {
-		if vers.Normalize(r.TagName) == want {
-			found = append(found, r.TagName)
-		}
-	}
-	for _, t := range found {
-		if tagPrefix(t) == latest {
-			return t, true
-		}
-	}
-	if len(found) > 0 {
-		return found[0], true
-	}
-	return "", false
-}
 
 func FindLatestMatching(ctx context.Context, source string, c config.Constraint) (Release, error) {
 	r, err := parseSource(source)
@@ -237,7 +218,7 @@ func FindLatestMatching(ctx context.Context, source string, c config.Constraint)
 	if err != nil {
 		return Release{}, err
 	}
-	return getReleaseView(ctx, r, bestTag)
+	return viewRelease(ctx, r, bestTag)
 }
 
 // latestMatchingTag is the tag of the newest stable release c matches
@@ -246,22 +227,7 @@ func latestMatchingTag(ctx context.Context, r repoRef, c config.Constraint) (str
 	if err != nil {
 		return "", err
 	}
-	bestTag := ""
-	for _, rel := range releases {
-		if rel.IsPrerelease || isPrereleaseName(rel.TagName) {
-			continue
-		}
-		if !config.Matches(c, rel.TagName) {
-			continue
-		}
-		if bestTag == "" || config.CompareVersions(rel.TagName, bestTag) > 0 {
-			bestTag = rel.TagName
-		}
-	}
-	if bestTag == "" {
-		return "", fmt.Errorf("%w matching %q", provider.ErrNoMatch, c.Raw)
-	}
-	return bestTag, nil
+	return provider.BestMatching(releases, c)
 }
 
 // DownloadAsset writes every asset of tag's release whose name matches the
@@ -319,17 +285,7 @@ func downloadTo(ctx context.Context, host, apiPath, file string) error {
 	return os.Rename(tmp.Name(), file)
 }
 
-func getReleaseView(ctx context.Context, r repoRef, tag string) (Release, error) {
-	rel, err := viewRelease(ctx, r, tag)
-	if err != nil {
-		return Release{}, err
-	}
-	return resolvePointerRelease(ctx, r, rel)
-}
-
-// viewRelease fetches and sanitizes tag's release, with no pointer-hop
-// resolution — the fetch a hop itself uses to reach the release it points at,
-// so following a pointer doesn't loop back through resolvePointerRelease.
+// viewRelease fetches and sanitizes tag's release.
 func viewRelease(ctx context.Context, r repoRef, tag string) (Release, error) {
 	return fetchRelease(ctx, r, "tags/"+url.PathEscape(tag))
 }

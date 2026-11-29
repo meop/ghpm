@@ -6,42 +6,49 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/meop/golie/ui"
 
-	"github.com/meop/ghpm/internal/ghapi"
+	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/ghpm/internal/token"
 )
+
+const defaultHost = "github.com"
 
 func newAuthCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "auth",
-		Short: "Log ghpm in to GitHub, see how it is, or log it out",
-		Long: "ghpm asks GitHub's API with its own token: GH_TOKEN, then GITHUB_TOKEN, then the one `ghpm auth login`\n" +
-			"keeps in ~/.ghpm/token. A fine-grained personal access token with Contents: Read-only is enough.",
+		Short: "Keep a token for a host, see which ghpm uses, or remove one",
+		Long: "A token is optional: public releases install without one, and a token lifts the host's rate limits.\n" +
+			"ghpm keeps one owner-only file per host in ~/.ghpm/token/<host>, and never reads gh's or glab's own.\n" +
+			"An environment variable comes first for the hosts it names: GH_TOKEN then GITHUB_TOKEN for github.com,\n" +
+			"GH_ENTERPRISE_TOKEN then GITHUB_ENTERPRISE_TOKEN for GitHub Enterprise hosts, GITLAB_TOKEN for gitlab.com.\n" +
+			"A token goes to the host it is for, and no other. The host defaults to github.com.",
 		Args: cobra.NoArgs,
 	}
 	login := &cobra.Command{
-		Use:   "login",
-		Short: "Keep a GitHub token for ghpm, asked for at the terminal or read from stdin",
-		Args:  cobra.NoArgs,
+		Use:   "login [host]",
+		Short: "Keep a token for a host, asked for at the terminal or read from stdin",
+		Args:  cobra.MaximumNArgs(1),
 		RunE:  runAuthLogin,
 	}
 	login.Flags().Bool("with-token", false, "Read the token from stdin")
 	cmd.AddCommand(
 		login,
 		&cobra.Command{
-			Use:   "status",
-			Short: "Say which token ghpm uses, and whose it is",
-			Args:  cobra.NoArgs,
+			Use:   "status [host]",
+			Short: "Say which token ghpm uses for a host, or each host with one, and whose it is",
+			Args:  cobra.MaximumNArgs(1),
 			RunE:  runAuthStatus,
 		},
 		&cobra.Command{
-			Use:   "logout",
-			Short: "Remove the token `ghpm auth login` kept",
-			Args:  cobra.NoArgs,
+			Use:   "logout [host]",
+			Short: "Remove the token `ghpm auth login` kept for a host",
+			Args:  cobra.MaximumNArgs(1),
 			RunE:  runAuthLogout,
 		},
 	)
@@ -51,17 +58,47 @@ func newAuthCmd() *cobra.Command {
 // authInput is where `auth login --with-token` reads from; a var for tests
 var authInput io.Reader = os.Stdin
 
+func authHost(args []string) (string, error) {
+	host := defaultHost
+	if len(args) > 0 {
+		host = args[0]
+	}
+	if err := provider.ValidHost(host); err != nil {
+		return "", err
+	}
+	if err := token.ValidHost(host); err != nil {
+		return "", err
+	}
+	return host, nil
+}
+
+func authInit(cmd *cobra.Command) (*cmdInit, error) {
+	ctx := context.Background()
+	if cmd != nil && cmd.Context() != nil {
+		ctx = cmd.Context()
+	}
+	return initCommand(ctx, cmdOptions{Manifest: true, GH: true, Registry: true})
+}
+
 func runAuthLogin(cmd *cobra.Command, args []string) error {
+	host, err := authHost(args)
+	if err != nil {
+		printFail(nil, "%v", err)
+		return errSilent
+	}
+	ci, err := authInit(cmd)
+	if err != nil {
+		return err
+	}
 	withToken, _ := cmd.Flags().GetBool("with-token")
 	var tok string
-	var err error
 	if withToken || !ui.Interactive() {
 		tok, err = bufio.NewReader(authInput).ReadString('\n')
 		if err == io.EOF {
 			err = nil
 		}
 	} else {
-		tok, err = ui.ReadSecret(ghapi.TokenPrompt)
+		tok, err = ui.ReadSecret(fmt.Sprintf("token for %s (paste it, then press enter): ", host))
 	}
 	if err != nil {
 		printFail(nil, "reading the token: %v", err)
@@ -72,58 +109,111 @@ func runAuthLogin(cmd *cobra.Command, args []string) error {
 		printFail(nil, "no token given")
 		return errSilent
 	}
-	login, err := ghapi.User(cmd.Context(), tok)
+	prov, login, err := ci.router.Login(cmd.Context(), host, tok)
 	if err != nil {
-		printFail(nil, "GitHub did not take the token: %v", err)
+		printFail(nil, "%s did not take the token: %v", host, err)
 		return errSilent
 	}
-	path, err := ghapi.SaveToken(tok)
+	path, err := token.Save(host, tok)
 	if err != nil {
 		printFail(nil, "keeping the token: %v", err)
 		return errSilent
 	}
-	printPass(nil, "logged in to github.com as %s, the token kept in %s", login, path)
-	if _, src := ghapi.Token(); src.FromEnv() {
+	printPass(nil, "logged in to %s (%s) as %s, the token kept in %s", host, prov, login, path)
+	if _, src := token.Lookup(host, prov); src.FromEnv() {
 		printWarn(nil, "%s is set, and ghpm uses it before this token", src)
 	}
 	return nil
 }
 
+// authHosts are the hosts with a token: those with a file, and github.com and
+// gitlab.com when an environment variable has one.
+func authHosts() ([]string, error) {
+	hosts, err := token.Hosts()
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range []string{"github.com", "gitlab.com"} {
+		prov := provider.GitHub
+		if h == "gitlab.com" {
+			prov = provider.GitLab
+		}
+		if tok, _ := token.Lookup(h, prov); tok != "" && !slices.Contains(hosts, h) {
+			hosts = append(hosts, h)
+		}
+	}
+	slices.Sort(hosts)
+	return hosts, nil
+}
+
+// providerOf is the provider a host is known to speak, "" when it is not known
+func (ci *cmdInit) providerOf(host string) string {
+	p, _ := ci.hosts.Known(host)
+	return p
+}
+
 func runAuthStatus(cmd *cobra.Command, args []string) error {
-	login, src, err := authStatus(cmd.Context())
+	ci, err := authInit(cmd)
+	if err != nil {
+		return err
+	}
+	var hosts []string
+	if len(args) > 0 {
+		host, err := authHost(args)
+		if err != nil {
+			printFail(nil, "%v", err)
+			return errSilent
+		}
+		hosts = []string{host}
+	} else if hosts, err = authHosts(); err != nil {
+		printFail(nil, "%v", err)
+		return errSilent
+	}
+	failed := false
+	for _, host := range hosts {
+		tok, src := token.Lookup(host, ci.providerOf(host))
+		if tok == "" {
+			print("%s: no token, so requests are anonymous (`ghpm auth login %s` to keep one)", host, host)
+			continue
+		}
+		prov, login, err := ci.router.Login(cmd.Context(), host, tok)
+		if err != nil {
+			printFail(nil, "%s: the token from %s: %v", host, src, err)
+			failed = true
+			continue
+		}
+		printPass(nil, "%s (%s): logged in as %s, with the token from %s", host, prov, login, src)
+	}
+	if len(hosts) == 0 {
+		print("no token for any host, so requests are anonymous (`ghpm auth login [host]` to keep one)")
+	}
+	if failed {
+		return errSilent
+	}
+	return nil
+}
+
+func runAuthLogout(cmd *cobra.Command, args []string) error {
+	host, err := authHost(args)
 	if err != nil {
 		printFail(nil, "%v", err)
 		return errSilent
 	}
-	printPass(nil, "logged in to github.com as %s, with the token from %s", login, src)
-	return nil
-}
-
-// authStatus is whose token ghpm uses, and where it came from
-func authStatus(ctx context.Context) (login string, src ghapi.Source, err error) {
-	tok, src := ghapi.Token()
-	if tok == "" {
-		return "", "", ghapi.ErrNoToken
-	}
-	login, err = ghapi.User(ctx, tok)
+	ci, err := authInit(cmd)
 	if err != nil {
-		return "", src, fmt.Errorf("the token from %s: %w", src, err)
+		return err
 	}
-	return login, src, nil
-}
-
-func runAuthLogout(cmd *cobra.Command, args []string) error {
-	removed, err := ghapi.RemoveToken()
+	removed, err := token.Remove(host)
 	if err != nil {
 		printFail(nil, "%v", err)
 		return errSilent
 	}
 	if removed {
-		printPass(nil, "logged out: the token is removed")
+		printPass(nil, "logged out of %s: the token is removed", host)
 	} else {
-		print("no token kept, so nothing to remove")
+		print("no token kept for %s, so nothing to remove", host)
 	}
-	if _, src := ghapi.Token(); src.FromEnv() {
+	if _, src := token.Lookup(host, ci.providerOf(host)); src.FromEnv() {
 		printWarn(nil, "%s is still set, and ghpm uses it", src)
 	}
 	return nil

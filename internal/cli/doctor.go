@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -12,7 +13,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/ghpm/internal/gh"
+	"github.com/meop/ghpm/internal/gitlab"
+	"github.com/meop/ghpm/internal/provider"
 	"github.com/meop/ghpm/internal/store"
+	"github.com/meop/ghpm/internal/token"
 	"github.com/meop/golie/doctor"
 	"github.com/meop/golie/ui"
 	"github.com/meop/golie/vendored"
@@ -48,10 +53,24 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 		pass("lock", "no concurrent process detected")
 	}
 
-	if login, src, err := authStatus(cmd.Context()); err != nil {
-		fail("github", err.Error())
-	} else {
-		pass("github", fmt.Sprintf("logged in as %s — the token from %s", login, src))
+	for _, h := range []struct {
+		host, prov string
+		user       func(context.Context, string, string) (string, error)
+	}{
+		{"github.com", provider.GitHub, gh.New().User},
+		{"gitlab.com", provider.GitLab, gitlab.New().User},
+	} {
+		tok, src := token.Lookup(h.host, h.prov)
+		switch {
+		case tok != "":
+			if login, err := h.user(cmd.Context(), h.host, tok); err != nil {
+				fail(h.host, fmt.Sprintf("the token from %s: %v", src, err))
+			} else {
+				pass(h.host, fmt.Sprintf("logged in as %s — the token from %s", login, src))
+			}
+		case h.host == "github.com":
+			warn(h.host, "no token, so requests are anonymous and limited; `ghpm auth login` keeps one")
+		}
 	}
 	if dir, r, err := wedgeRelease(); err != nil {
 		fail(vendored.Label("wedge"), err.Error())

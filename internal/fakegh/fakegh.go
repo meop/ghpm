@@ -2,8 +2,8 @@
 // releases and their assets, repo contents and GraphQL, answered from what the
 // test puts in it. New points ghpm's API client at it for the rest of the test,
 // with a token it takes. Host gives a GitHub Enterprise host on the same
-// server, which takes no token at all, as ghpm sends none to a host other than
-// github.com. Probe stands in for the hosts a provider probe asks.
+// server, which takes no token unless its Token is set, as ghpm sends a host
+// only its own. Probe stands in for the hosts a provider probe asks.
 package fakegh
 
 import (
@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -55,16 +56,25 @@ type Server struct {
 	GraphQL func(query string) (int, string)
 	// Fail, when set, answers any request it returns a status above zero for,
 	// with that status and body, before anything else does.
-	Fail  func(r *http.Request) (int, string)
-	calls []string
-	ids   map[int64]Asset
-	idOf  map[string]int64
+	Fail func(r *http.Request) (int, string)
+	// FailHeaders are the headers a Fail answer carries, as a rate limit's are.
+	FailHeaders http.Header
+	// Open lets a request with no token be answered, as GitHub does a public
+	// repo's REST. GraphQL is never open.
+	Open bool
+	// Token is what an Enterprise host takes as its token; "" takes none.
+	Token string
+	// NotModified counts the requests answered 304 to an If-None-Match.
+	NotModified int
+	calls       []string
+	ids         map[int64]Asset
+	idOf        map[string]int64
 
 	// host is "" for github.com and a name for a GitHub Enterprise host
 	host  string
 	hosts map[string]*Server
-	// Auth is every Authorization header an Enterprise host was sent: ghpm's
-	// token must never be one of them.
+	// Auth is every Authorization header the server was sent. An Enterprise host
+	// with no Token takes none, so ghpm's token must never be one of them.
 	Auth []string
 }
 
@@ -86,7 +96,9 @@ func New(t *testing.T) *Server {
 	}
 	t.Cleanup(func() { ghapi.BaseURL, ghapi.APIHost, ghapi.APIBase = base, host, apiBase })
 	t.Setenv("GH_TOKEN", Token)
-	t.Setenv("GITHUB_TOKEN", "")
+	for _, name := range []string{"GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN"} {
+		t.Setenv(name, "")
+	}
 	return s
 }
 
@@ -147,20 +159,33 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.calls = append(s.calls, r.Method+" "+r.URL.Path)
 	if s.Fail != nil {
 		if code, body := s.Fail(r); code > 0 {
+			maps.Copy(w.Header(), s.FailHeaders)
 			w.WriteHeader(code)
 			_, _ = io.WriteString(w, body)
 			return
 		}
 	}
+	auth := r.Header.Get("Authorization")
+	if auth != "" {
+		s.Auth = append(s.Auth, auth)
+	}
+	want := Token
 	if s.host != "" {
-		// an Enterprise host takes no token: any that comes is one sent where it should not be
-		if auth := r.Header.Get("Authorization"); auth != "" {
-			s.Auth = append(s.Auth, auth)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "a token was sent to " + s.host})
-			return
-		}
-	} else if r.Header.Get("Authorization") != "token "+Token {
+		want = s.Token
+	}
+	switch {
+	case s.host != "" && want == "" && auth != "":
+		// an Enterprise host with no token takes none: any that comes is one sent where it should not be
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "a token was sent to " + s.host})
+		return
+	case auth != "" && auth != "Bearer "+want:
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "Bad credentials"})
+		return
+	case auth == "" && want != "" && !s.Open && s.host == "":
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "Bad credentials"})
+		return
+	case auth == "" && r.Method == http.MethodPost && r.URL.Path == "/graphql":
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "This endpoint requires you to be authenticated."})
 		return
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -176,6 +201,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(code)
 		_, _ = io.WriteString(w, out)
 	case r.URL.Path == "/user":
+		if auth == "" {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "Requires authentication"})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]string{"login": "tester"})
 	case len(parts) >= 4 && parts[0] == "repos" && parts[3] == "contents":
 		s.serveContents(w, r, parts[1]+"/"+parts[2], parts[4:])
@@ -227,12 +256,12 @@ func (s *Server) serveReleases(w http.ResponseWriter, r *http.Request, repo stri
 		if out == nil {
 			out = []map[string]any{}
 		}
-		writeJSON(w, http.StatusOK, out)
+		s.writeTagged(w, r, out)
 	case len(rest) == 1 && rest[0] == "latest":
 		tag := s.Latest[repo]
 		for i, rel := range releases {
 			if (tag == "" && !rel.Prerelease) || rel.Tag == tag {
-				writeJSON(w, http.StatusOK, s.render(repo, i, rel))
+				s.writeTagged(w, r, s.render(repo, i, rel))
 				return
 			}
 		}
@@ -277,6 +306,22 @@ func (s *Server) render(repo string, i int, rel Release) map[string]any {
 		}
 	}
 	return map[string]any{"tag_name": rel.Tag, "prerelease": rel.Prerelease, "draft": false, "assets": assets}
+}
+
+// writeTagged answers 200 with v and an ETag of it, or 304 to a request that
+// holds that ETag
+func (s *Server) writeTagged(w http.ResponseWriter, r *http.Request, v any) {
+	body, _ := json.Marshal(v)
+	sum := sha1.Sum(body)
+	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+	w.Header().Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		s.NotModified++
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

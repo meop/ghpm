@@ -255,6 +255,13 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		if len(chosens) == 0 {
 			continue
 		}
+		chosens, err = withChecksums(ctx, client, o.source, rel, chosens)
+		if err != nil {
+			printFail(cfg, "%s: %v", o.key, err)
+			hadErrors = true
+			failedItems = append(failedItems, failedItem{name: o.key, reason: err.Error()})
+			continue
+		}
 		ready = append(ready, syncJob{key: o.key, source: o.source, pkg: o.pkg, release: rel, chosens: chosens})
 	}
 

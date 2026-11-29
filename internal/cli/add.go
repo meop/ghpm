@@ -195,6 +195,13 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			failedItems = append(failedItems, failedItem{name: r.job.name, reason: err.Error()})
 			continue
 		}
+		chosens, err = withChecksums(ctx, client, r.job.source, r.release, chosens)
+		if err != nil {
+			printFail(cfg, "%s: %v", r.job.name, err)
+			hadErrors = true
+			failedItems = append(failedItems, failedItem{name: r.job.name, reason: err.Error()})
+			continue
+		}
 		r.chosens = chosens
 		ready = append(ready, r)
 	}

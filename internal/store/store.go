@@ -89,14 +89,19 @@ func ghpmSubDir(mkdir bool, elems ...string) (string, error) {
 	return dir, nil
 }
 
-// TokenFile is where `ghpm auth login` keeps ghpm's GitHub token, readable
-// by its owner alone.
-func TokenFile() (string, error) {
+// TokenDir holds ghpm's tokens: one owner-only file per host, named for it.
+func TokenDir() (string, error) {
 	base, err := Dir()
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(base, "token"), nil
+}
+
+// LegacyTokenFile is where an older ghpm kept its one GitHub token, before
+// there was a file per host.
+func LegacyTokenFile() (string, error) {
+	return TokenDir()
 }
 
 // ConfigPath is the optional config.toml of the user's preferences.

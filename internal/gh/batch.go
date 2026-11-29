@@ -9,7 +9,9 @@ import (
 
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/ghapi"
+	"github.com/meop/ghpm/internal/httpc"
 	"github.com/meop/ghpm/internal/parallel"
+	"github.com/meop/ghpm/internal/provider"
 )
 
 const batchSize = 50
@@ -60,7 +62,7 @@ const restWorkers = 5
 // run through a bounded pool.
 func BatchLatestVersions(ctx context.Context, items []BatchItem, cacheTTL string) []BatchResult {
 	results := make([]BatchResult, len(items))
-	token, _ := ghapi.Token()
+	token, _ := ghapi.Token(ghapi.Host)
 	var graphQL, rest []int
 	for i, item := range items {
 		r, err := parseSource(item.Source)
@@ -86,6 +88,9 @@ func BatchLatestVersions(ctx context.Context, items []BatchItem, cacheTTL string
 		}
 	}
 
+	if ttl, err := time.ParseDuration(cacheTTL); err == nil && ttl > 0 {
+		ctx = httpc.WithTTL(ctx, ttl)
+	}
 	tasks := make([]parallel.Task[BatchResult], len(rest))
 	for j, i := range rest {
 		tasks[j] = parallel.Task[BatchResult]{
@@ -274,8 +279,7 @@ func extractTag(rf releaseField, pin config.Constraint) (string, error) {
 	return "", fmt.Errorf("no release found matching %q", pin.Raw)
 }
 
-// tagPrefix is what a tag carries before its version: "v", "bun-v", "zcode-cli-v", or nothing.
-func tagPrefix(tag string) string { return strings.TrimSuffix(tag, config.NormalizeVersion(tag)) }
+func tagPrefix(tag string) string { return provider.TagPrefix(tag) }
 
 // isPrereleaseName reports whether a tag names a pre-release (v1.0.0-rc.1), whether or not GitHub flags it as one.
 func isPrereleaseName(tag string) bool { return config.IsPrerelease(tag) }

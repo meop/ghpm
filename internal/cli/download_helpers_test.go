@@ -45,6 +45,10 @@ func (f *fakeGHClient) GetReleaseByTag(context.Context, string, string) (provide
 func (f *fakeGHClient) FindLatestMatching(context.Context, string, config.Constraint) (provider.Release, error) {
 	return provider.Release{}, nil
 }
+func (f *fakeGHClient) Checksums(context.Context, string, provider.Release, []provider.Asset) (map[string]string, error) {
+	return nil, nil
+}
+func (f *fakeGHClient) User(context.Context, string, string) (string, error) { return "", nil }
 func (f *fakeGHClient) ListReleases(context.Context, string) ([]provider.Release, error) {
 	return nil, nil
 }

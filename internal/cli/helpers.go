@@ -16,7 +16,6 @@ import (
 	"github.com/meop/ghpm/internal/asset"
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/gh"
-	"github.com/meop/ghpm/internal/ghapi"
 	"github.com/meop/ghpm/internal/gitlab"
 	"github.com/meop/ghpm/internal/parallel"
 	"github.com/meop/ghpm/internal/provider"
@@ -114,6 +113,7 @@ type cmdInit struct {
 	// client is the release host client, routing each source to its provider;
 	// hosts is its answer to which provider a host speaks
 	client   provider.Provider
+	router   *provider.Router
 	hosts    *provider.Hosts
 	resolver *resolve.Resolver
 	dirs     store.Dirs
@@ -178,13 +178,6 @@ func initCommand(ctx context.Context, opts cmdOptions) (*cmdInit, error) {
 		}
 	}
 
-	if opts.GH {
-		if err := ghapi.EnsureToken(); err != nil {
-			printFail(cfg, "%v", err)
-			return nil, ci.fail()
-		}
-	}
-
 	if opts.Shim {
 		if err := syncWedge(ctx); err != nil {
 			printFail(cfg, "%v", err)
@@ -212,6 +205,7 @@ func initCommand(ctx context.Context, opts cmdOptions) (*cmdInit, error) {
 			provider.GitLab: gitlab.New(),
 		})
 		ci.client = router
+		ci.router = router
 		manifest := ci.manifest
 		if manifest == nil {
 			manifest = &config.Manifest{}
@@ -267,6 +261,27 @@ func verifyAssetDigest(digest, assetPath string) error {
 		return nil
 	}
 	return verifyDigest(digest, assetPath)
+}
+
+// withChecksums is chosens, which are assets of rel, with the SHA256 their host
+// publishes for each as its digest, for the check the install makes of what it
+// downloaded. An asset the host publishes none for stays as it was, and
+// installable. With the hash check skipped nothing is asked of the host.
+func withChecksums(ctx context.Context, client provider.Provider, source string, rel provider.Release, chosens []provider.Asset) ([]provider.Asset, error) {
+	if skipHashCheck {
+		return chosens, nil
+	}
+	sums, err := client.Checksums(ctx, source, rel, chosens)
+	if err != nil {
+		return nil, fmt.Errorf("reading the release's checksums: %w", err)
+	}
+	out := slices.Clone(chosens)
+	for i := range out {
+		if sum, ok := sums[out[i].Name]; ok {
+			out[i].Digest = "sha256:" + sum
+		}
+	}
+	return out, nil
 }
 
 // addForceFlag is the one way a shim replaces a file in the bin directory that ghpm did not stamp: add, sync and renew

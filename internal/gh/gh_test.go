@@ -5,17 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/fakegh"
 	"github.com/meop/ghpm/internal/ghapi"
 	"github.com/meop/ghpm/internal/provider"
-	"github.com/meop/golie/ui"
 )
 
 // withTestHome isolates ~/.ghpm (and anywhere else HOME-derived) to a temp
@@ -78,43 +80,161 @@ func TestParseSource(t *testing.T) {
 	}
 }
 
-// a token GitHub turns away is asked for again at a terminal, once, and the
-// request retried with the new one
-func TestAuthFailure_AsksOnceForANewTokenWhenInteractive(t *testing.T) {
+// with no token a public repo's releases are still read, and nothing is sent
+func TestAnonymous_ReadsPublicReleases(t *testing.T) {
 	s := fakeReleases(t, "v1.0.0")
+	s.Open = true
 	t.Setenv("GH_TOKEN", "")
-	ui.SetInput(strings.NewReader(fakegh.Token + "\n"))
-	t.Cleanup(func() { ui.SetNonInteractive(false) })
 
 	rel, err := GetLatestRelease(context.Background(), src)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || rel.TagName != "v1.0.0" {
+		t.Fatalf("%+v, %v", rel, err)
 	}
-	if rel.TagName != "v1.0.0" {
-		t.Errorf("expected the retried call to succeed, got %+v", rel)
-	}
-	if n := len(s.Calls()); n != 1 {
-		t.Errorf("with no token there is nothing to send until one is given: %d calls", n)
+	if len(s.Auth) != 0 {
+		t.Errorf("an anonymous request carried %v", s.Auth)
 	}
 }
 
-// with nobody to ask, a refused token surfaces once, with no retry
-func TestAuthFailure_NoRetryWhenNotInteractive(t *testing.T) {
+// the token goes out as a Bearer, and a token GitHub turns away is not retried or asked for again
+func TestToken_BearerAndRefusedOnce(t *testing.T) {
 	s := fakeReleases(t, "v1.0.0")
-	t.Setenv("GH_TOKEN", "")
-	t.Setenv("GITHUB_TOKEN", "")
-	if _, err := ghapi.SaveToken("stale"); err != nil {
+	if _, err := GetLatestRelease(context.Background(), src); err != nil {
 		t.Fatal(err)
 	}
-	ui.SetNonInteractive(true)
-	t.Cleanup(func() { ui.SetNonInteractive(false) })
-
+	if len(s.Auth) != 1 || s.Auth[0] != "Bearer "+fakegh.Token {
+		t.Errorf("sent %v", s.Auth)
+	}
+	t.Setenv("GH_TOKEN", "stale")
 	_, err := GetLatestRelease(context.Background(), src)
-	if err == nil || !strings.Contains(err.Error(), "ghpm auth login") {
+	if !errors.Is(err, ghapi.ErrAuthFailed) || !strings.Contains(err.Error(), "ghpm auth login github.com") || !strings.Contains(err.Error(), "GH_TOKEN") {
 		t.Fatalf("expected the auth error, saying how to log in: %v", err)
 	}
+	if n := len(s.Calls()); n != 2 {
+		t.Errorf("expected exactly one request for the refused token (no retry), got %d in all", n)
+	}
+}
+
+// an Enterprise host gets its own token, and github.com's never reaches it
+func TestEnterprise_OwnToken(t *testing.T) {
+	s := fakeReleases(t, "v1.0.0")
+	ghe := s.Host("ghe.example.com")
+	ghe.Token = "ghe-token"
+	ghe.AddRelease("o/r", fakegh.Release{Tag: "v2.0.0"})
+	t.Setenv("GH_ENTERPRISE_TOKEN", "ghe-token")
+
+	rel, err := GetLatestRelease(context.Background(), "ghe.example.com/o/r")
+	if err != nil || rel.TagName != "v2.0.0" {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+	if len(ghe.Auth) != 1 || ghe.Auth[0] != "Bearer ghe-token" {
+		t.Errorf("the Enterprise host was sent %v", ghe.Auth)
+	}
+	if len(s.Auth) != 0 {
+		t.Errorf("github.com was sent %v", s.Auth)
+	}
+
+	// GITHUB_ENTERPRISE_TOKEN comes second, and github.com's variables are not Enterprise's
+	t.Setenv("GH_ENTERPRISE_TOKEN", "")
+	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "ghe-token")
+	if _, err := GetLatestRelease(context.Background(), "ghe.example.com/o/r"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "ghe-token")
+	ghe.Auth = nil
+	if _, err := GetLatestRelease(context.Background(), "ghe.example.com/o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if len(ghe.Auth) != 0 {
+		t.Errorf("github.com's token went to the Enterprise host: %v", ghe.Auth)
+	}
+}
+
+// a download that redirects to another host is followed without the token
+func TestDownload_ForeignRedirectDropsToken(t *testing.T) {
+	s := fakeAPI(t)
+	s.AddRelease("owner/repo", fakegh.Release{Tag: "v1.0.0", Assets: []fakegh.Asset{{Name: "tool.tar.gz", Body: []byte("x")}}})
+	var seen []string
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte("payload"))
+	}))
+	t.Cleanup(foreign.Close)
+	s.Fail = func(r *http.Request) (int, string) {
+		if strings.Contains(r.URL.Path, "/releases/assets/") {
+			return http.StatusFound, ""
+		}
+		return 0, ""
+	}
+	s.FailHeaders = http.Header{"Location": {foreign.URL + "/file"}}
+
+	dest := t.TempDir()
+	if err := DownloadAsset(context.Background(), src, "v1.0.0", "tool.tar.gz", dest); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dest, "tool.tar.gz")); string(got) != "payload" {
+		t.Errorf("the redirect was not followed: %q", got)
+	}
+	if len(seen) != 1 || seen[0] != "" {
+		t.Errorf("the other host was sent %q", seen)
+	}
+}
+
+// a rate limit stops the host's work with the time it resets, and nothing is asked of it until then
+func TestRateLimit_NamesTheResetAndStops(t *testing.T) {
+	s := fakeReleases(t, "v1.0.0")
+	s.Open = true
+	t.Setenv("GH_TOKEN", "")
+	reset := time.Now().Add(20 * time.Minute).Truncate(time.Second)
+	s.Fail = func(*http.Request) (int, string) { return 403, `{"message":"API rate limit exceeded for 1.2.3.4."}` }
+	s.FailHeaders = http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {strconv.FormatInt(reset.Unix(), 10)}}
+
+	_, err := GetLatestRelease(context.Background(), src)
+	if !errors.Is(err, ErrRateLimited) || !provider.IsRateLimited(err) {
+		t.Fatalf("%v", err)
+	}
+	for _, want := range []string{"github.com", reset.Local().Format("15:04:05 MST"), "ghpm auth login github.com"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q is not in %q", want, err)
+		}
+	}
+	s.Fail = nil
+	if _, err := GetLatestRelease(context.Background(), src); !errors.Is(err, ErrRateLimited) {
+		t.Errorf("the host is asked nothing until it resets: %v", err)
+	}
 	if n := len(s.Calls()); n != 1 {
-		t.Errorf("expected exactly one request (no retry) when not interactive, got %d", n)
+		t.Errorf("%d requests, want the one", n)
+	}
+}
+
+// a second ask for the same release is a conditional one, answered 304 and from the kept copy
+func TestConditionalRequests(t *testing.T) {
+	s := fakeAPI(t)
+	s.AddRelease("owner/repo", fakegh.Release{Tag: "v1.2.3", Assets: []fakegh.Asset{{Name: "a.tar.gz", Body: []byte("1")}}})
+	for range 2 {
+		rel, err := GetLatestRelease(context.Background(), src)
+		if err != nil || rel.TagName != "v1.2.3" || len(rel.Assets) != 1 {
+			t.Fatalf("%+v, %v", rel, err)
+		}
+	}
+	if s.NotModified != 1 {
+		t.Errorf("%d answered 304, want the second request's", s.NotModified)
+	}
+}
+
+// with no token update checks are REST, never GraphQL, and a token makes them GraphQL batches
+func TestBatch_AnonymousIsREST(t *testing.T) {
+	s := fakeReleases(t, "v1.0.0")
+	s.Open = true
+	t.Setenv("GH_TOKEN", "")
+	res := BatchLatestVersions(context.Background(), []BatchItem{{Key: "k", Source: src}}, "0s")
+	if res[0].Err != nil || res[0].LatestTag != "v1.0.0" {
+		t.Fatalf("%+v", res[0])
+	}
+	for _, c := range s.Calls() {
+		if strings.Contains(c, "graphql") {
+			t.Errorf("anonymous GraphQL: %v", s.Calls())
+		}
 	}
 }
 
@@ -345,10 +465,10 @@ func TestTagForVersion_PrefersTheLatestStablePrefix(t *testing.T) {
 		{TagName: "sdk-v1.2.0"},
 		{TagName: "cli-v1.2.0"},
 	}
-	if got, ok := tagForVersion(releases, "1.2.0"); !ok || got != "cli-v1.2.0" {
+	if got, ok := provider.TagForVersion(releases, "1.2.0"); !ok || got != "cli-v1.2.0" {
 		t.Errorf("got %q, %v; want cli-v1.2.0", got, ok)
 	}
-	if _, ok := tagForVersion(releases, "9.9.9"); ok {
+	if _, ok := provider.TagForVersion(releases, "9.9.9"); ok {
 		t.Error("a version with no release was found")
 	}
 }
@@ -454,5 +574,31 @@ func TestFindLatestMatching_NoMatchIsAbsent(t *testing.T) {
 	_, err := FindLatestMatching(context.Background(), src, c)
 	if !errors.Is(err, provider.ErrNoMatch) {
 		t.Errorf("a pin no release matches is ErrNoMatch: %v", err)
+	}
+}
+
+// llama.cpp's nightly-tag.txt convention through GitHub: a "v0.2.0" release carrying only that asset gets its Assets
+// replaced with the b1234 release's real binaries, while TagName stays v0.2.0
+func TestPointerHop_OnGitHub(t *testing.T) {
+	s := fakeAPI(t)
+	s.AddRelease("ggml-org/llama.cpp", fakegh.Release{Tag: "b1234", Prerelease: true, Assets: []fakegh.Asset{{Name: "llama-b1234-bin-linux-x64.tar.gz", Body: []byte("bin")}}})
+	s.AddRelease("ggml-org/llama.cpp", fakegh.Release{Tag: "v0.2.0", Assets: []fakegh.Asset{{Name: "nightly-tag.txt", Body: []byte("b1234\n")}}})
+
+	rel, err := provider.ReleaseFor(context.Background(), New(), "github.com/ggml-org/llama.cpp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel.TagName != "v0.2.0" || rel.DownloadTag() != "b1234" || len(rel.Assets) != 1 || rel.Assets[0].Name != "llama-b1234-bin-linux-x64.tar.gz" {
+		t.Errorf("%+v", rel)
+	}
+
+	s.Fail = func(r *http.Request) (int, string) {
+		if strings.Contains(r.URL.Path, "/releases/assets/") {
+			return 502, "network error"
+		}
+		return 0, ""
+	}
+	if _, err := provider.ReleaseFor(context.Background(), New(), "github.com/ggml-org/llama.cpp", ""); err == nil {
+		t.Fatal("expected an error when the pointer asset can't be fetched")
 	}
 }

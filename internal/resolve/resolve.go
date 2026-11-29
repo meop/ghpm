@@ -35,12 +35,10 @@ const (
 	// Failed: the host did not answer (rate limit, network, server error), so
 	// whether the project is there is not known.
 	Failed
-	// Unsupported: the host speaks a provider ghpm cannot use yet.
-	Unsupported
 )
 
 func (s Status) String() string {
-	return [...]string{"found", "absent", "failed", "unsupported"}[s]
+	return [...]string{"found", "absent", "failed"}[s]
 }
 
 // HostResult is one host's answer for the project path.
@@ -276,17 +274,10 @@ func (r *Resolver) lookup(ctx context.Context, host, p, ver string) HostResult {
 		res.Status = Absent
 		return res
 	}
-	prov, err := r.Router.ForHost(ctx, host, p)
-	if err != nil {
-		res.Status, res.Err = Failed, err
-		return res
-	}
-	rel, err := provider.ReleaseFor(ctx, prov, res.Source, ver)
+	rel, err := provider.ReleaseFor(ctx, r.Router, res.Source, ver)
 	switch {
 	case err == nil:
 		res.Status, res.Release = Found, rel
-	case errors.Is(err, provider.ErrNotSupported):
-		res.Status, res.Err = Unsupported, err
 	case provider.Absent(err):
 		res.Status, res.Err = Absent, err
 	default:

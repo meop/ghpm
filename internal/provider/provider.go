@@ -17,7 +17,8 @@ import (
 	"strings"
 
 	"github.com/meop/ghpm/internal/config"
-	"github.com/meop/ghpm/internal/ghapi"
+	"github.com/meop/ghpm/internal/httpc"
+	"github.com/meop/golie/vers"
 )
 
 // Provider names, as the manifest's and the registry's host tables spell them.
@@ -27,13 +28,11 @@ const (
 )
 
 var (
-	ErrRateLimited = ghapi.ErrRateLimited
-	ErrAuthFailed  = ghapi.ErrAuthFailed
-	ErrNotFound    = ghapi.ErrNotFound
+	ErrRateLimited = httpc.ErrRateLimited
+	ErrAuthFailed  = httpc.ErrAuthFailed
+	ErrNotFound    = httpc.ErrNotFound
 	// ErrNoMatch is a project that exists but has no release the request asks for
 	ErrNoMatch = errors.New("no release found")
-	// ErrNotSupported is a provider ghpm does not speak yet
-	ErrNotSupported = errors.New("not yet supported")
 )
 
 // IsRateLimited reports whether err is a host turning requests away for their number
@@ -48,6 +47,9 @@ func Absent(err error) bool {
 }
 
 // Provider is one kind of release host. Every method takes the full source.
+//
+// A release a provider gives has no pointer hop made: ReleaseFor and the Router
+// do that, for any provider, after the lookup.
 type Provider interface {
 	GetLatestRelease(ctx context.Context, source string) (Release, error)
 	GetReleaseByTag(ctx context.Context, source, tag string) (Release, error)
@@ -55,6 +57,13 @@ type Provider interface {
 	ListReleases(ctx context.Context, source string) ([]Release, error)
 	DownloadAsset(ctx context.Context, source, tag, pattern, dest string) error
 	BatchLatestVersions(ctx context.Context, items []BatchItem, cacheTTL string) []BatchResult
+	// Checksums is the SHA256 (lowercase hex) the host publishes for each of
+	// assets, which belong to rel, by asset name. An asset it publishes none
+	// for is not in the answer, and stays installable.
+	Checksums(ctx context.Context, source string, rel Release, assets []Asset) (map[string]string, error)
+	// User is the login tok belongs to on host, which is how a token is
+	// checked before it is kept.
+	User(ctx context.Context, host, tok string) (string, error)
 }
 
 type Asset struct {
@@ -124,13 +133,21 @@ func ValidAssetName(name string) bool {
 	if name == "" || name == "." || name == ".." {
 		return false
 	}
-	return filepath.Base(name) == name
+	return filepath.Base(name) == name && !strings.ContainsAny(name, `/\`)
 }
 
 // ReleaseFor is the release a version asks of source: the latest for none, that
 // tag for an exact version, and the newest release in its line for a major or
-// minor pin.
+// minor pin. A release that points at another's assets has them.
 func ReleaseFor(ctx context.Context, p Provider, source, ver string) (Release, error) {
+	rel, err := releaseFor(ctx, p, source, ver)
+	if err != nil {
+		return Release{}, err
+	}
+	return ResolvePointer(ctx, p, source, rel)
+}
+
+func releaseFor(ctx context.Context, p Provider, source, ver string) (Release, error) {
 	if ver == "" {
 		return p.GetLatestRelease(ctx, source)
 	}
@@ -142,4 +159,58 @@ func ReleaseFor(ctx context.Context, p Provider, source, ver string) (Release, e
 		return p.GetReleaseByTag(ctx, source, ver)
 	}
 	return p.FindLatestMatching(ctx, source, c)
+}
+
+// TagPrefix is what a tag carries before its version: "v", "bun-v", "zcode-cli-v", or nothing.
+func TagPrefix(tag string) string { return strings.TrimSuffix(tag, config.NormalizeVersion(tag)) }
+
+// TagForVersion is the tag in releases that is ver under any prefix a repo tags
+// by ("v1.2", "rust-v1.2", "bun-v1.2", "b1234"); where two tags carry the
+// version, as two products of one repo can, the one with the prefix of the
+// latest stable release.
+func TagForVersion(releases []Release, ver string) (string, bool) {
+	want := vers.Normalize(ver)
+	latest := ""
+	for _, r := range releases {
+		if !r.IsPrerelease {
+			latest = TagPrefix(r.TagName)
+			break
+		}
+	}
+	var found []string
+	for _, r := range releases {
+		if vers.Normalize(r.TagName) == want {
+			found = append(found, r.TagName)
+		}
+	}
+	for _, t := range found {
+		if TagPrefix(t) == latest {
+			return t, true
+		}
+	}
+	if len(found) > 0 {
+		return found[0], true
+	}
+	return "", false
+}
+
+// BestMatching is the tag of the newest stable release c matches: a release the
+// host flags a prerelease or whose tag names one is skipped.
+func BestMatching(releases []Release, c config.Constraint) (string, error) {
+	bestTag := ""
+	for _, rel := range releases {
+		if rel.IsPrerelease || config.IsPrerelease(rel.TagName) {
+			continue
+		}
+		if !config.Matches(c, rel.TagName) {
+			continue
+		}
+		if bestTag == "" || config.CompareVersions(rel.TagName, bestTag) > 0 {
+			bestTag = rel.TagName
+		}
+	}
+	if bestTag == "" {
+		return "", fmt.Errorf("%w matching %q", ErrNoMatch, c.Raw)
+	}
+	return bestTag, nil
 }

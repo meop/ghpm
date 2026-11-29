@@ -82,7 +82,9 @@ itself enough to publish a real public release within about a minute.
 - `cmd/ghpm/` — entry point
 - `docs/asset-variants.md` — why asset selection orders toolchain variants as it does (`msvc` before `gnu` on Windows,
   `gnu` before `musl` on Linux, `gnullvm` as a `gnu` spelling); update it when `toolPrefs` or `toolSpellings` changes
-- `internal/cli/` — subcommands; `helpers.go` has shared shim-naming and confirm logic
+- `internal/cli/` — subcommands; `helpers.go` has shared shim-naming and confirm logic; `auth.go` is `auth
+  login|status|logout [host]` (the token is read from the terminal or stdin, never argv, and kept only once the host's
+  provider has taken it)
 - `internal/config/` — manifest (JSON; golie's: `Sources`, `Extracts` and `Hosts`), settings (`config.toml`,
   `registry_sources`), the registry (`registry.go`: every `*.toml` under `registry/`, each with only `pkg` and `host`
   tables — `[pkg.<name>]` with `source`, `descr` and optional `aliases`, `[host."<h>"]` with `provider`;
@@ -102,45 +104,77 @@ itself enough to publish a real public release within about a minute.
   The first three are a **known host**; `Order()` is the fixed host order (`github.com`, `gitlab.com`, then the others
   by name) that decides only a pick's rows and what `-y` takes. A probe lasts for the run; `Remember` copies it into the
   manifest's `host` map only for a host something was just installed from, and never for a built-in or registry host. A
-  host with a port is turned away (`ValidHost`). `router.go`: `Router` is the one `Provider` the commands hold; it sends
-  each call to the provider its source's host speaks, and a batch to each provider in one call.
+  host with a port is turned away (`ValidHost`); `ProbeUser` is the same probe by token (`GET /api/v4/user`, then
+  `/api/v3/user`) for a host not yet known, as `auth login` makes it. `router.go`: `Router` is the one `Provider` the
+  commands hold; it sends each call to the provider its source's host speaks, and a batch to each provider in one call;
+  `Login` gives the provider and the user a token belongs to on a host. `pointer.go`: `ResolvePointer`. `checksum.go`:
+  the one `sha256sum`-format parser (`ParseChecksums`: `<hex>  <name>` and `<hex> *<name>`), `IsChecksumFile`, and
+  `DigestChecksums` for a provider whose API gives digests. `provider.go` also has the selection both providers share
+  (`TagForVersion`, `BestMatching`).
 - `internal/resolve/` — what a typed name means, shared by `add`, `info`, `download` and `find` (rules under **Name
   matching**): `Resolver.Resolve` gives an `Outcome` (matches in host order, the hosts that failed, every host's
   `HostResult`); `Resolver.Find` is the same for a reading command.
-- `internal/gitlab/` — the GitLab provider, a stub for now: every call answers that GitLab is not yet supported
-  (`provider.ErrNotSupported`), which a lookup reads as neither a match nor a failure.
+- `internal/gitlab/` — the GitLab provider, on GitLab's own Go client (`gitlab.com/gitlab-org/api/client-go`): any
+  `host/group/.../project` (nested groups; the project id is the escaped path) on `https://<host>/api/v4` (`APIBase`, a
+  var for tests). The client is given ghpm's HTTP client and sends no credentials of its own, with its retries off. A
+  release's assets are its **links** (`release`): a name and a download URL, no size or digest; a name that is not a
+  filename, or has no extension where the URL's does, is the URL's last part; image links and repeated names are left
+  out. GitLab has no prerelease flag, so `config.IsPrerelease` on the tag decides, and `upcoming_release` ones are
+  skipped by the latest and by a pin (an exact tag still names one). The latest is the first stable of the list (not
+  `permalink/latest`, which would not skip prereleases). `Checksums` reads every release asset `IsChecksumFile` names
+  (`checksums.txt`, `SHA256SUMS`) with the shared `sha256sum` parser. Batches run through a bounded pool (`workers`).
+  Downloads are plain GETs of the link URL through the same client, so a token follows only to the link's own host.
 - `internal/gh/` — the GitHub provider (`GitHub`, for github.com and GitHub Enterprise hosts): listing, picking,
   fetching and downloading releases, through `internal/ghapi`. A source is `host/owner/repo` and the host picks the API.
   A batch of update checks goes to GraphQL for github.com when there is a token, and otherwise, and for every other
-  host, to one REST lookup per item through a bounded pool (`restWorkers`). `latest_release.go` chooses a concurrent
-  release stream generically: ordinary `v<semver>` tags rank above `<name>-v<semver>`, which rank above `b<number>`
-  build tags; unknown styles retain GitHub's default release. A batch major/minor pin (`extractTag`) takes, among the
-  tags it matches, those with the prefix of the repo's latest release, as an exact pin does (`tagForVersion`), so a
-  fork's own `<name>-v<semver>` releases win over its upstream's copied `v<semver>` tags, and a second product's tags
-  (`dua-core-v`) don't outbid the main stream. `pointer.go`: a release whose one asset is a known pointer filename
-  (`pointerAssetNames`, e.g. llama.cpp's `nightly-tag.txt`) gets its Assets swapped for the release the file's content
-  names, and records that release's tag as `AssetTag`. `TagName` stays the outer tag — the version the user sees and the
-  manifest stores — while `Release.DownloadTag()` returns where the assets actually live, so every download and
-  asset-name hint match keys off the latter.
+  host, to one REST lookup per item through a bounded pool (`restWorkers`). The checks use `cache_ttl` as the age under
+  which a kept answer is used without asking. `latest_release.go` chooses a concurrent release stream generically:
+  ordinary `v<semver>` tags rank above `<name>-v<semver>`, which rank above `b<number>` build tags; unknown styles
+  retain GitHub's default release. A batch major/minor pin (`extractTag`) takes, among the tags it matches, those with
+  the prefix of the repo's latest release, as an exact pin does (`provider.TagForVersion`), so a fork's own
+  `<name>-v<semver>` releases win over its upstream's copied `v<semver>` tags, and a second product's tags
+  (`dua-core-v`) don't outbid the main stream. `Checksums` is the API's asset `digest`.
 - `internal/ghapi/` — every request to GitHub's API, through go-gh's HTTP client (`github.com/cli/go-gh/v2/pkg/api`),
   never the `gh` binary and never gh's config. The `...For(host)` calls go to a host's API (`APIBase`: github.com's, a
-  GHE.com tenant's, or `<host>/api/v3`), and only github.com's carries ghpm's token: any other host is asked anonymously
-  by a client that sends none, since a token goes to the host it was made for and no other. For github.com: `Host`,
-  `APIHost`, `AuthToken` and `Transport` are always given, so go-gh resolves nothing from gh's own files. The token is
-  `GH_TOKEN`, then `GITHUB_TOKEN`, then `~/.ghpm/token` (`store.TokenFile`, written 0600 by rename). `Do` retries
-  exactly once when there is no token or GitHub answers 401 — asking a terminal for a new one, under a mutex so parallel
-  requests ask once, and keeping it — rather than checking auth before every call; without a terminal, or with the token
-  from the environment, the error says how to give one. GraphQL answers are cached for `cache_ttl` under `~/.ghpm/cache`
-  (`store.HTTPCacheDir`), keyed by token. Asset downloads go through the asset's API URL with `Accept:
-  application/octet-stream`; the storage redirect is followed without the token, since go-gh adds it only for GitHub's
-  own hosts. Errors are `ErrAuthFailed` (401), `ErrRateLimited` (429, or 403 with the rate limit spent), `ErrNotFound`
+  GHE.com tenant's, or `<host>/api/v3`) with go-gh's `Host` option set to that host, so each host has its own client and
+  its own token (`Token(host)`: `internal/token`, with the GitHub environment names). A token is optional: with none,
+  REST goes out anonymously. `Host`, `APIHost`, `AuthToken` and `Transport` are always given, so go-gh resolves nothing
+  from gh's own files; the `AuthToken` is a stand-in (`standIn`, "anonymous" or a hash of the token) that keeps go-gh
+  from resolving one and its cache apart by token, and the real token is sent by the `internal/httpc` transport beneath
+  it. GraphQL answers are cached for `cache_ttl` under `~/.ghpm/cache` (`store.HTTPCacheDir`) by go-gh. A 401 is
+  `ErrAuthFailed` with the token's source named and `ghpm auth login <host>` suggested: there is no prompt and no retry.
+  Asset downloads go through the asset's API URL with `Accept: application/octet-stream`. Errors are `ErrAuthFailed`
+  (401), `*httpc.RateLimitError` (429, or 403 with the limit spent; it unwraps to `ErrRateLimited`), `ErrNotFound`
   (404), or the status and GitHub's message.
+- `internal/httpc/` — what both providers share to talk to a host. `NewTransport` is one host's RoundTripper: it refuses
+  requests while the host's limit is spent (a **gate**, per host, set by a 429, a rate-limit 403 or any answer with no
+  requests remaining and a reset time, and cleared at the reset), sends the token as `Authorization: Bearer` only to the
+  API's own authority (host and port; it removes any `Authorization` it was handed), and keeps `GET` answers under
+  `~/.ghpm/cache/etag` to ask again with `If-None-Match`, answering a `304` from the kept body; an answer younger than
+  the context's `WithTTL` is used without asking, and a download (`Accept: application/octet-stream`) is never kept.
+  `CheckRedirect` strips `Authorization` from a redirect to another host and refuses one from https to http.
+  `errors.go`: `ErrRateLimited`, `ErrAuthFailed`, `ErrNotFound`, `RateLimitError` (names the host, the reset time, and
+  `ghpm auth login <host>` when no token was sent), `ResetTime` (`Retry-After`, GitHub's `X-RateLimit-Reset`, GitLab's
+  `RateLimit-Reset`) and `StatusError`, which both providers read a failed response through.
+- `internal/token/` — a host's token: `Lookup(host, provider)` is the first set environment variable for it (`EnvNames`:
+  github.com `GH_TOKEN`, `GITHUB_TOKEN`; GitHub Enterprise `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`; gitlab.com
+  `GITLAB_TOKEN`; a self-managed GitLab none), else the file `~/.ghpm/token/<host>` (`store.TokenDir`). `Save` writes
+  the file 0600 in a 0700 directory by rename, `Remove`, `Hosts` lists the files. The single `token` file of an older
+  ghpm is moved to `token/github.com` on first use. A host that cannot name a file (separators, a colon) is refused.
 - `internal/fakegh/` — a fake GitHub API on `httptest` for tests: releases and assets, repo files and GraphQL, answered
-  from what the test sets, with `Fail` to inject an error. `New` points `ghapi` at it with a token in `GH_TOKEN`.
-  `Host(name)` is a GitHub Enterprise host on the same server, with its own releases, calls and `Fail`; it takes no
-  token, and records any `Authorization` it is sent in `Auth`, which a test asserts empty. `Probe` stands in for the
-  hosts a provider probe asks (`GitLab`, `GHE`, `Up`, `Status`; a host it was not told of does not answer): install
-  `Probe.Client()` as `provider.ProbeClient`.
+  from what the test sets, with `Fail` (and `FailHeaders`, for a rate limit's or a redirect's) to inject an answer.
+  `New` points `ghapi` at it with a token in `GH_TOKEN` (and clears the other token variables); it takes that token as a
+  Bearer, `Open` lets a request with none through, GraphQL is never open, and releases carry an `ETag` and answer `304`
+  (`NotModified` counts them). `Host(name)` is a GitHub Enterprise host on the same server, with its own releases, calls
+  and `Fail`; it takes no token unless its `Token` is set, and every `Authorization` a server is sent is in `Auth`,
+  which a test asserts empty or exactly its own. `Probe` stands in for the hosts a provider probe asks (`GitLab`, `GHE`,
+  `Up`, `Status`, and `GitLabUser`/`GHEUser` for the token probe of `auth login`; a host it was not told of does not
+  answer): install `Probe.Client()` as `provider.ProbeClient`.
+- `internal/fakegitlab/` — the same for GitLab: releases per project (nested groups) whose assets are links to downloads
+  from the same server (`Asset.Redirect` sends one elsewhere), `Upcoming` releases, extra `Links`, `Token`, `Open`,
+  `Fail`/`FailHeaders`, `Auth`, `NotModified` and `Host(name)` for a self-managed host. `New` serves gitlab.com and
+  points `gitlab.APIBase` at it. In `internal/cli` tests, `fakeAPI` starts one beside the fake GitHub (`fakeGL`), so no
+  lookup of gitlab.com leaves the machine.
 - `internal/asset/` — asset scoring/selection, extraction, binary/font discovery, name conflict resolution; `prompt.go`
   has shared selection-read helpers
 - `golie/ui` (not in this repo; see **golie** below) — the single sink for all console output and prompts (deferred
@@ -155,8 +189,8 @@ itself enough to publish a real public release within about a minute.
   marks a shim as ghpm's own); the stamping, and the guard that leaves a foreign file alone, are `golie/shim`
 - `internal/store/` — `~/.ghpm/` path helpers (golie's `layout` for `config.toml` and `cache/`; `RegistryDir` is
   `registry/<source>/`); `BinDir` is what goes on PATH (ghpm itself plus package shims); `VendorDir` is what ghpm needs
-  to work and deliberately does not — wedge's `mallet` under `vendor/wedge/` (`ShimDir`); `TokenFile` and `HTTPCacheDir`
-  are `internal/ghapi`'s
+  to work and deliberately does not — wedge's `mallet` under `vendor/wedge/` (`ShimDir`); `TokenDir`
+  (`internal/token`'s) and `HTTPCacheDir` (`internal/httpc`'s)
 - `internal/faketool/` — test support only: stands a shell script in for a real executable on every platform (see
   **After every code change**), and a local server in for a GitHub release page (`Release`)
 - `internal/parallel/` — bounded worker pool used for parallel download+extract
@@ -325,14 +359,14 @@ junk-tolerant), so no tag-string guessing is needed there. Each manifest entry r
 spells it (`tag`), and renew fetches that tag; an entry from before tags were recorded is found by its version and gets
 its tag then. An exact pin (3+ dot components) looks up one release (`GetReleaseByTag`): a real tag is used as given
 (sync re-fetching the latest it found), and a version is the release whose tag is that version under any prefix, found
-in the release list (`tagForVersion`): `v1.2`, `rust-v1.2` (codex), `bun-v1.2`, `b1234` (llama.cpp), `jq-1.8.1`. Where
-two tags carry the version, as two products of one repo can, the one with the prefix of the latest stable release wins.
-**Pre-releases**: a tag with a pre-release part after its version (`-rc.1`, `config.IsPrerelease`) is skipped by every
-major/minor pin, whether or not GitHub flags the release, and floating follows GitHub's latest, which is never a flagged
-pre-release; only an exact pin (a full version like `3.18.0-rc.1`, or the tag itself) names one.
-`config.CompareVersions` and `config.Matches` (does a tag satisfy a pin) are ghpm's own, in semver precedence (a release
-above its pre-releases, `rc.2` above `rc.1`, build metadata ignored), so `sync` moves from `3.18.0-rc.2` to `3.18.0`;
-golie keeps only pin parsing and junk-stripping, which its `manifest` and `layout` build on.
+in the release list (`provider.TagForVersion`): `v1.2`, `rust-v1.2` (codex), `bun-v1.2`, `b1234` (llama.cpp),
+`jq-1.8.1`. Where two tags carry the version, as two products of one repo can, the one with the prefix of the latest
+stable release wins. **Pre-releases**: a tag with a pre-release part after its version (`-rc.1`, `config.IsPrerelease`)
+is skipped by every major/minor pin, whether or not GitHub flags the release, and floating follows GitHub's latest,
+which is never a flagged pre-release; only an exact pin (a full version like `3.18.0-rc.1`, or the tag itself) names
+one. `config.CompareVersions` and `config.Matches` (does a tag satisfy a pin) are ghpm's own, in semver precedence (a
+release above its pre-releases, `rc.2` above `rc.1`, build metadata ignored), so `sync` moves from `3.18.0-rc.2` to
+`3.18.0`; golie keeps only pin parsing and junk-stripping, which its `manifest` and `layout` build on.
 
 **Name matching** — a typed term is put to a name one of two ways, and which depends only on what the command does. The
 rule is wut's (`docs/COMMANDS.md` there) so a name behaves the same in both tools. A command that **acts** (`add`,
@@ -364,9 +398,9 @@ lookup, and anything else asks the hosts for that exact path.
 - Any other slashed name is **`org/project`** (or a longer path of groups): first the registry entries whose path is
   exactly it, on any host, in host order; if none, that exact path on **every known host** (`Hosts.Order()`), in
   parallel, each lookup asking for a release the request (version pin included) matches. A host is `Found`, `Absent`
-  (not there, or no release matches), `Failed` (rate limit, network, server error: not an answer) or `Unsupported` (the
-  stubbed GitLab provider, which counts as neither a match nor a failure until it is implemented). GitHub's projects are
-  exactly `owner/repo`, so a longer path is absent without a request.
+  (not there, or no release matches) or `Failed` (rate limit, network, server error: not an answer). A project on both
+  github.com and gitlab.com is a pick. GitHub's projects are exactly `owner/repo`, so a longer path is absent without a
+  request.
 - **One match** goes to the normal intro gate. **Several** are a numbered pick (the same prompt every pick uses), rows
   in host order; `-y` takes the first row, **unless a host ahead of it failed** (`Outcome.FailedAhead`), when the row it
   would take is unknown and the name is skipped with a message. With nobody to ask and no `-y`, the name is skipped too.
@@ -607,11 +641,20 @@ over ssh:
 - A flag is one thing to ask for, means the same on every command that has it, and is the same flag in goup when goup
   has it. Do not copy a flag from another tool because it is there: take what is cleanest, and change both tools
   together
-- All GitHub interaction goes through `internal/ghapi`, on go-gh's API client with ghpm's own token: never the `gh`
-  binary, a vendored copy of it, or gh's login. The token goes to github.com only: GitHub Enterprise hosts and probes
-  are anonymous, and a test of a new host call asserts the fake host saw no `Authorization`. A command that asks GitHub
-  calls `ghapi.EnsureToken` before its parallel work, so a missing token is asked for from the orchestrator; the one
-  prompt a worker can reach is a token GitHub turns away mid-run, asked once under `ghapi`'s mutex
+- All GitHub interaction goes through `internal/ghapi`, on go-gh's API client with ghpm's own token, and all GitLab
+  interaction through `internal/gitlab`, on GitLab's Go client: never the `gh` or `glab` binary, a vendored copy of
+  either, or their login. A token is optional and is never prompted for by a command: `auth login` is the one place one
+  is asked for. A token goes to the host it is for and to no other (`internal/httpc`: Bearer, only to the API's
+  authority, stripped on a redirect elsewhere), and probes are anonymous apart from `auth login`'s own; a test of a new
+  host call asserts the fake host saw no `Authorization`, or exactly its own token
+- A checksum is the provider's to supply: `Provider.Checksums` gives the SHA256 of each asset of a release it publishes
+  one for (GitHub's `digest`; GitLab's release checksum list), and `withChecksums` in `cli/helpers.go` sets it as the
+  asset's `Digest` before the download is checked. A mismatch fails the install, an asset with none stays installable,
+  and `--skip-hash-check` (with `skip_hash_check`) skips the list's fetch too
+- A pointer release (`nightly-tag.txt`) is followed in `provider.ResolvePointer`, which `ReleaseFor` and every `Router`
+  lookup apply after any provider's own, so providers return a release as the host gives it. `TagName` stays the outer
+  tag, the version the user sees and the manifest stores, while `Release.DownloadTag()` is where the assets live, so
+  every download and asset-name hint match keys off the latter
 - Interactive prompts must run only in the orchestrator goroutine, never inside a `parallel.Task` worker — `ui` is a
   shared single sink with one stdin reader, so concurrent prompts would interleave menus and race on stdin. The pattern
   is: parallel workers do network fetch + scoring (`SelectAssetAuto`) and return candidates; the orchestrator then

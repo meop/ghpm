@@ -1,4 +1,4 @@
-package gh
+package provider
 
 import (
 	"context"
@@ -19,13 +19,13 @@ var pointerAssetNames = []string{
 	"nightly-tag.txt",
 }
 
-// resolvePointerRelease is the single choke point every Release passes
-// through before a caller sees it (see GetLatestRelease and getReleaseView).
-// rel's own TagName is preserved; only its Assets are replaced, with the
-// pointed-to release's, when a pointer asset is present. AssetTag records the
-// tag those assets actually hang off, since that — not TagName — is the tag a
-// download of them has to name.
-func resolvePointerRelease(ctx context.Context, r repoRef, rel Release) (Release, error) {
+// ResolvePointer is the one place a release's pointer asset is followed, for any
+// provider, after that provider's lookup. rel's own TagName is kept; only its
+// Assets are replaced, with those of the release the file names, a tag of the
+// same project on the same provider. AssetTag records the tag those assets
+// hang off, since that, not TagName, is the tag a download of them names. A
+// release with no pointer asset is returned as it is.
+func ResolvePointer(ctx context.Context, p Provider, source string, rel Release) (Release, error) {
 	var pointer string
 	for _, a := range rel.Assets {
 		if slices.Contains(pointerAssetNames, a.Name) {
@@ -43,7 +43,7 @@ func resolvePointerRelease(ctx context.Context, r repoRef, rel Release) (Release
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 
-	if err := downloadAsset(ctx, r, rel.TagName, pointer, tmp); err != nil {
+	if err := p.DownloadAsset(ctx, source, rel.DownloadTag(), pointer, tmp); err != nil {
 		return Release{}, fmt.Errorf("release %s: fetching %s: %w", rel.TagName, pointer, err)
 	}
 	body, err := os.ReadFile(filepath.Join(tmp, pointer))
@@ -55,7 +55,7 @@ func resolvePointerRelease(ctx context.Context, r repoRef, rel Release) (Release
 		return Release{}, fmt.Errorf("release %s: %s was empty", rel.TagName, pointer)
 	}
 
-	hopped, err := viewRelease(ctx, r, tag)
+	hopped, err := p.GetReleaseByTag(ctx, source, tag)
 	if err != nil {
 		return Release{}, fmt.Errorf("release %s points at %q, which could not be fetched: %w", rel.TagName, tag, err)
 	}

@@ -1,6 +1,6 @@
 # ghpm
 
-A package manager that installs portable apps from GitHub Releases, through GitHub's API with a token of its own.
+A package manager that installs portable apps from GitHub and GitLab releases, through each host's API.
 
 ## Install
 
@@ -22,14 +22,30 @@ irm -ErrorAction Stop -Uri https://raw.githubusercontent.com/meop/ghpm/main/inst
 go install github.com/meop/ghpm/cmd/ghpm@latest
 ```
 
-After installing, add `~/.ghpm/bin` to your PATH, and give ghpm a GitHub token:
+After installing, add `~/.ghpm/bin` to your PATH. Public releases install with no credentials at all.
+
+A token is optional but lifts a host's rate limits: GitHub allows 60 REST requests an hour from one address without one
+and 5,000 with one, and none of its GraphQL; gitlab.com allows about 500 API requests a minute without one and 2,000
+with one. When a host turns requests away, ghpm stops work on that host and says when its limit resets.
 
 ```sh
-ghpm auth login           # paste a fine-grained PAT; Contents: Read-only on public repos is enough
+ghpm auth login           # keep a github.com token; a fine-grained PAT with Contents: Read-only is enough
+ghpm auth login gitlab.com
+ghpm auth status          # each host with a token: its provider, where the token is from, and whose it is
 ```
 
-ghpm uses `GH_TOKEN`, then `GITHUB_TOKEN`, then the token `ghpm auth login` keeps in `~/.ghpm/token` (readable by you
-alone). It never reads gh's login. Without a token, a command that needs one asks for it at a terminal.
+A host's token is the first of its environment variables that is set, else the file `ghpm auth login <host>` keeps in
+`~/.ghpm/token/<host>` (readable by you alone):
+
+| Host                            | Environment                                           |
+| ------------------------------- | ----------------------------------------------------- |
+| `github.com`                    | `GH_TOKEN`, then `GITHUB_TOKEN`                       |
+| GitHub Enterprise hosts         | `GH_ENTERPRISE_TOKEN`, then `GITHUB_ENTERPRISE_TOKEN` |
+| `gitlab.com`                    | `GITLAB_TOKEN`                                        |
+| Any other (self-managed GitLab) | the file only                                         |
+
+A token is sent to the host it is for and to no other, as a Bearer token, and is dropped from a download that redirects
+elsewhere. ghpm never reads gh's or glab's own login.
 
 ## Usage
 
@@ -69,9 +85,9 @@ ghpm tidy --all           # remove all cached assets
 
 ghpm upgrade              # upgrade ghpm itself
 ghpm pull                 # pull registry sources, and ghpm's own wedge, to their latest
-ghpm auth login           # keep a GitHub token for ghpm (--with-token reads it from stdin)
-ghpm auth status          # which token ghpm uses, and whose it is
-ghpm auth logout          # remove the kept token
+ghpm auth login [host]    # keep a token for a host, default github.com (read from the terminal, or stdin with --with-token)
+ghpm auth status [host]   # each host with a token, or just that host: its provider, where the token is from, whose it is
+ghpm auth logout [host]   # remove the token kept for a host
 ghpm doctor               # check system health
 ```
 
@@ -208,10 +224,12 @@ path you gave it:
   skips the name. A host that failed is reported as failed, never as not having the project. A name nothing has is
   skipped and the rest go on.
 
-GitLab hosts are recognised but not yet installable. ghpm sends its token to `github.com` only; GitHub Enterprise hosts
-are asked without one. Once something is installed from a host that was probed, its provider is kept in the manifest, so
-the next run does not probe it again; a probe made by `find`, or for a host nothing is installed from, is forgotten.
-`ghpm tidy` drops a kept host no installed package is on, and one the registry now states.
+GitLab works as GitHub does, on `gitlab.com` and on self-managed hosts, with projects in nested groups. A GitLab release
+has no prerelease flag, so a tag that names one (`v1.2.0-rc.1`) is one, and a release dated in the future (an upcoming
+release) is never taken for the latest; both can still be asked for by their tag. A release's assets are its links. Once
+something is installed from a host that was probed, its provider is kept in the manifest, so the next run does not probe
+it again; a probe made by `find`, or for a host nothing is installed from, is forgotten. `ghpm tidy` drops a kept host
+no installed package is on, and one the registry now states.
 
 `ghpm pull` also moves the tool ghpm uses itself, kept under `~/.ghpm/vendor/`, to its latest release:
 [wedge](https://github.com/meop/wedge), whose `mallet` stamps its shims. It says what it checked and what changed. No
@@ -222,8 +240,11 @@ against their signature by the meop release key. Shims keep the wedge they were 
 
 ## Behavior
 
-- Each downloaded asset's SHA256 is checked against the digest GitHub reports; a mismatch fails the install (bypass with
-  `--skip-hash-check`)
+- Each downloaded asset's SHA256 is checked before it is used, against the digest GitHub reports or, on GitLab, the
+  release's checksum list (`checksums.txt`, `SHA256SUMS`: `sha256sum` format); a mismatch fails the install (bypass with
+  `--skip-hash-check`). An asset the release gives no checksum for installs unchecked
+- A release whose only asset is `nightly-tag.txt` points at another tag of the same project, whose assets it uses; this
+  works the same on either host
 - `sync` keeps the choices you made at install time — which binaries to add, what to name them — as long as a release
   offers the same binaries and fonts; if that set changes, it asks again from scratch
 - A package that fails partway is rolled back to the version you had, so re-running the command simply retries it; other

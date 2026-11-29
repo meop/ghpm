@@ -1,0 +1,362 @@
+package gitlab_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/meop/ghpm/internal/config"
+	"github.com/meop/ghpm/internal/fakegitlab"
+	"github.com/meop/ghpm/internal/gitlab"
+	"github.com/meop/ghpm/internal/provider"
+	"github.com/meop/ghpm/internal/token"
+)
+
+const src = "gitlab.com/group/sub/tool"
+
+var ctx = context.Background()
+
+func withHome(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("GHPM_TEST_HOME", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "AppData", "Local"))
+}
+
+func fake(t *testing.T, tags ...string) *fakegitlab.Server {
+	t.Helper()
+	withHome(t)
+	s := fakegitlab.New(t)
+	for _, tag := range slices.Backward(tags) {
+		s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: tag})
+	}
+	return s
+}
+
+func TestLatest_IsTheNewestStableAndNeverUpcoming(t *testing.T) {
+	s := fake(t, "v3.0.0", "v2.1.0-rc.1", "v2.0.0", "v1.0.0")
+	s.Releases["group/sub/tool"][0].Upcoming = true
+
+	rel, err := gitlab.New().GetLatestRelease(ctx, src)
+	if err != nil || rel.TagName != "v2.0.0" || rel.IsPrerelease {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+}
+
+func TestLatest_NothingStableIsNoMatch(t *testing.T) {
+	fake(t, "v1.0.0-rc.1")
+	_, err := gitlab.New().GetLatestRelease(ctx, src)
+	if !provider.Absent(err) {
+		t.Errorf("%v", err)
+	}
+	_, err = gitlab.New().GetLatestRelease(ctx, "gitlab.com/no/such")
+	if !errors.Is(err, provider.ErrNotFound) {
+		t.Errorf("an unknown project is not found: %v", err)
+	}
+}
+
+func TestNestedGroupsAreOneEscapedProjectID(t *testing.T) {
+	s := fake(t, "v1.0.0")
+	if _, err := gitlab.New().GetLatestRelease(ctx, src); err != nil {
+		t.Fatal(err)
+	}
+	if calls := s.Calls(); len(calls) == 0 || !strings.HasPrefix(calls[0], "GET /api/v4/projects/group%2Fsub%2Ftool/releases") {
+		t.Errorf("calls %v", calls)
+	}
+}
+
+func TestPins(t *testing.T) {
+	s := fake(t, "v3.0.0", "v2.5.0", "v2.4.1", "v2.4.0-rc.1", "v2.4.0", "v1.0.0")
+	s.Releases["group/sub/tool"][0].Upcoming = true
+	g := gitlab.New()
+
+	for _, tc := range []struct{ pin, want string }{{"2", "v2.5.0"}, {"2.4", "v2.4.1"}, {"1", "v1.0.0"}} {
+		c, err := config.ParseConstraint(tc.pin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, err := g.FindLatestMatching(ctx, src, c)
+		if err != nil || rel.TagName != tc.want {
+			t.Errorf("pin %s: %+v, %v; want %s", tc.pin, rel, err, tc.want)
+		}
+	}
+	if c, _ := config.ParseConstraint("3"); true {
+		if _, err := g.FindLatestMatching(ctx, src, c); !provider.Absent(err) {
+			t.Errorf("an upcoming release is not matched: %v", err)
+		}
+	}
+
+	// an exact version is the tag under any prefix, and a prerelease is there for the asking
+	rel, err := g.GetReleaseByTag(ctx, src, "2.4.1")
+	if err != nil || rel.TagName != "v2.4.1" {
+		t.Errorf("%+v, %v", rel, err)
+	}
+	rel, err = g.GetReleaseByTag(ctx, src, "v2.4.0-rc.1")
+	if err != nil || !rel.IsPrerelease {
+		t.Errorf("%+v, %v", rel, err)
+	}
+	rel, err = g.GetReleaseByTag(ctx, src, "v3.0.0")
+	if err != nil || rel.TagName != "v3.0.0" {
+		t.Errorf("an exact pin of an upcoming release is explicit: %+v, %v", rel, err)
+	}
+	if _, err := g.GetReleaseByTag(ctx, src, "9.9.9"); !provider.Absent(err) {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestLinksAreAssets(t *testing.T) {
+	s := fake(t)
+	s.AddRelease("group/sub/tool", fakegitlab.Release{
+		Tag:    "v1.0.0",
+		Assets: []fakegitlab.Asset{{Name: "tool_linux_amd64.tar.gz", Body: []byte("a")}, {Name: "checksums.txt", Body: []byte("c")}},
+		Links: []fakegitlab.Link{
+			{Name: "Windows build", URL: "https://example.org/dl/tool%2Ewindows.zip", Type: "package"},
+			{Name: "container", URL: "registry.example.org/tool:1", Type: "image"},
+			{Name: "tool_linux_amd64.tar.gz", URL: "https://example.org/dup", Type: "other"},
+			{Name: "a/b", URL: "https://example.org/", Type: "other"},
+		},
+	})
+	rel, err := gitlab.New().GetLatestRelease(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, a := range rel.Assets {
+		names = append(names, a.Name)
+		if a.Size != 0 || a.Digest != "" || a.ID != 0 || !strings.HasPrefix(a.URL, "http") {
+			t.Errorf("a link carries only a name and a URL: %+v", a)
+		}
+	}
+	want := "tool_linux_amd64.tar.gz checksums.txt tool.windows.zip"
+	if got := strings.Join(names, " "); got != want {
+		t.Errorf("assets %q, want %q", got, want)
+	}
+}
+
+func TestDownloadAsset(t *testing.T) {
+	s := fake(t)
+	s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v1.0.0", Assets: []fakegitlab.Asset{
+		{Name: "tool_linux_amd64.tar.gz", Body: []byte("linux")}, {Name: "tool_windows.zip", Body: []byte("win")}}})
+	dest := t.TempDir()
+	if err := gitlab.New().DownloadAsset(ctx, src, "v1.0.0", "tool_linux_*", dest); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dest, "tool_linux_amd64.tar.gz")); string(got) != "linux" {
+		t.Errorf("%q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "tool_windows.zip")); err == nil {
+		t.Error("an asset the pattern does not match was fetched")
+	}
+	if err := gitlab.New().DownloadAsset(ctx, src, "v1.0.0", "nothing*", dest); err == nil {
+		t.Error("a pattern nothing matches is an error")
+	}
+}
+
+func TestChecksums_ReadsAnyChecksumListInTheRelease(t *testing.T) {
+	s := fake(t)
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v1.0.0", Assets: []fakegitlab.Asset{
+		{Name: "tool_linux.tar.gz"}, {Name: "tool_win.zip"}, {Name: "tool_mac.tar.gz"},
+		{Name: "checksums.txt", Body: []byte(a + "  tool_linux.tar.gz\n" + b + " *tool_win.zip\n")}}})
+	g := gitlab.New()
+	rel, _ := g.GetLatestRelease(ctx, src)
+	sums, err := g.Checksums(ctx, src, rel, rel.Assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sums) != 2 || sums["tool_linux.tar.gz"] != a || sums["tool_win.zip"] != b {
+		t.Errorf("%v: an asset not in the list has no checksum, and the list is not one", sums)
+	}
+
+	// no list, no checksums, no error
+	s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v2.0.0", Assets: []fakegitlab.Asset{{Name: "tool.tar.gz"}}})
+	rel, _ = g.GetLatestRelease(ctx, src)
+	if sums, err := g.Checksums(ctx, src, rel, rel.Assets); err != nil || len(sums) != 0 {
+		t.Errorf("%v, %v", sums, err)
+	}
+}
+
+func TestToken_Precedence(t *testing.T) {
+	s := fake(t, "v1.0.0")
+	g := gitlab.New()
+	get := func() {
+		t.Helper()
+		if _, err := g.GetLatestRelease(ctx, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	get()
+	if len(s.Auth) != 0 {
+		t.Errorf("anonymous sent %v", s.Auth)
+	}
+	if _, err := token.Save("gitlab.com", "file-token"); err != nil {
+		t.Fatal(err)
+	}
+	s.Token = "file-token"
+	get()
+	if got := s.Auth[len(s.Auth)-1]; got != "Bearer file-token" {
+		t.Errorf("sent %q", got)
+	}
+	t.Setenv("GITLAB_TOKEN", "env-token")
+	s.Token = "env-token"
+	get()
+	if got := s.Auth[len(s.Auth)-1]; got != "Bearer env-token" {
+		t.Errorf("the environment comes before the file: %q", got)
+	}
+	if tok, src := gitlab.Token("gitlab.com"); tok != "env-token" || src.Name != "GITLAB_TOKEN" || !src.FromEnv() {
+		t.Errorf("%q from %v", tok, src)
+	}
+}
+
+func TestSelfManaged_FileOnlyAndOwnToken(t *testing.T) {
+	s := fake(t)
+	h := s.Host("git.example.org")
+	h.AddRelease("team/tool", fakegitlab.Release{Tag: "v1.0.0"})
+	h.Token = "self-token"
+	t.Setenv("GITLAB_TOKEN", "gitlab-com-token")
+	t.Setenv("GH_TOKEN", "x")
+	g := gitlab.New()
+
+	// GITLAB_TOKEN is gitlab.com's, so a self-managed host is asked with no token
+	h.Open = true
+	if _, err := g.GetLatestRelease(ctx, "git.example.org/team/tool"); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Auth) != 0 {
+		t.Errorf("gitlab.com's token went to %v", h.Auth)
+	}
+	if _, err := token.Save("git.example.org", "self-token"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.GetLatestRelease(ctx, "git.example.org/team/tool"); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Auth) != 1 || h.Auth[0] != "Bearer self-token" {
+		t.Errorf("sent %v", h.Auth)
+	}
+	if len(s.Auth) != 0 {
+		t.Errorf("gitlab.com was sent %v", s.Auth)
+	}
+}
+
+func TestDownload_ForeignRedirectDropsTheToken(t *testing.T) {
+	s := fake(t)
+	var seen []string
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization")+"|"+r.Header.Get("Private-Token"))
+		_, _ = w.Write([]byte("from storage"))
+	}))
+	t.Cleanup(foreign.Close)
+	s.AddRelease("group/sub/tool", fakegitlab.Release{Tag: "v1.0.0", Assets: []fakegitlab.Asset{{Name: "tool.tar.gz", Redirect: foreign.URL + "/object"}}})
+	t.Setenv("GITLAB_TOKEN", fakegitlab.Token)
+
+	dest := t.TempDir()
+	if err := gitlab.New().DownloadAsset(ctx, src, "v1.0.0", "tool.tar.gz", dest); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dest, "tool.tar.gz")); string(got) != "from storage" {
+		t.Errorf("%q", got)
+	}
+	if len(seen) != 1 || seen[0] != "|" {
+		t.Errorf("the other host was sent %q", seen)
+	}
+	if len(s.Auth) == 0 || s.Auth[0] != "Bearer "+fakegitlab.Token {
+		t.Errorf("the host itself is sent the token as a Bearer: %v", s.Auth)
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		headers func(reset time.Time) http.Header
+	}{
+		{"RateLimit-Reset", func(r time.Time) http.Header {
+			return http.Header{"Ratelimit-Remaining": {"0"}, "Ratelimit-Reset": {strconv.FormatInt(r.Unix(), 10)}}
+		}},
+		{"Retry-After", func(r time.Time) http.Header {
+			return http.Header{"Retry-After": {strconv.Itoa(int(time.Until(r).Seconds()))}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fake(t, "v1.0.0")
+			reset := time.Now().Add(30 * time.Second).Truncate(time.Second)
+			s.Fail = func(*http.Request) (int, string) { return 429, "Retry later" }
+			s.FailHeaders = tc.headers(reset)
+			_, err := gitlab.New().GetLatestRelease(ctx, src)
+			if !errors.Is(err, provider.ErrRateLimited) {
+				t.Fatalf("%v", err)
+			}
+			for _, want := range []string{"gitlab.com", "resets at", "ghpm auth login gitlab.com"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%q is not in %q", want, err)
+				}
+			}
+			s.Fail = nil
+			if _, err := gitlab.New().GetLatestRelease(ctx, src); !errors.Is(err, provider.ErrRateLimited) {
+				t.Errorf("a limited host is asked nothing more: %v", err)
+			}
+			if n := len(s.Calls()); n != 1 {
+				t.Errorf("%d requests", n)
+			}
+		})
+	}
+}
+
+func TestConditionalRequests(t *testing.T) {
+	s := fake(t, "v1.0.0")
+	g := gitlab.New()
+	for range 2 {
+		if rel, err := g.GetLatestRelease(ctx, src); err != nil || rel.TagName != "v1.0.0" {
+			t.Fatalf("%+v, %v", rel, err)
+		}
+	}
+	if s.NotModified != 1 {
+		t.Errorf("%d answered 304", s.NotModified)
+	}
+}
+
+func TestBatchLatestVersions(t *testing.T) {
+	s := fake(t, "v2.1.0", "v2.0.0", "v1.4.0")
+	s.AddRelease("other/proj", fakegitlab.Release{Tag: "v9.0.0"})
+	pin, _ := config.ParseConstraint("1")
+	res := gitlab.New().BatchLatestVersions(ctx, []provider.BatchItem{
+		{Key: "a", Source: src},
+		{Key: "b", Source: src, Pin: pin},
+		{Key: "c", Source: "gitlab.com/other/proj"},
+		{Key: "d", Source: "gitlab.com/none/here"},
+		{Key: "e", Source: "bad"},
+	}, "0s")
+	for i, want := range []string{"v2.1.0", "v1.4.0", "v9.0.0"} {
+		if res[i].Err != nil || res[i].LatestTag != want || res[i].Key != string(rune('a'+i)) {
+			t.Errorf("%d: %+v, want %s", i, res[i], want)
+		}
+	}
+	if !provider.Absent(res[3].Err) || res[4].Err == nil {
+		t.Errorf("%+v %+v", res[3], res[4])
+	}
+}
+
+func TestUser(t *testing.T) {
+	fake(t)
+	login, err := gitlab.New().User(ctx, "gitlab.com", fakegitlab.Token)
+	if err != nil || login != "tester" {
+		t.Errorf("%q, %v", login, err)
+	}
+	if _, err := gitlab.New().User(ctx, "gitlab.com", "wrong"); !errors.Is(err, provider.ErrAuthFailed) {
+		t.Errorf("a token GitLab turns away: %v", err)
+	}
+	if _, err := gitlab.New().User(ctx, "gitlab.com", ""); err == nil {
+		t.Error("no token has no user")
+	}
+}

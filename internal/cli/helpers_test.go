@@ -12,12 +12,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/BurntSushi/toml"
 
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/fakegh"
+	"github.com/meop/ghpm/internal/fakegitlab"
 	"github.com/meop/ghpm/internal/provider"
 	"github.com/meop/ghpm/internal/store"
 	"github.com/meop/golie/ui"
@@ -45,7 +47,24 @@ func writeSettings(t *testing.T, s *config.Settings) {
 // isolated HOME (withHome).
 func fakeAPI(t *testing.T) *fakegh.Server {
 	t.Helper()
+	fakeGitLabs.Store(t, fakegitlab.New(t))
+	t.Cleanup(func() { fakeGitLabs.Delete(t) })
 	return fakegh.New(t)
+}
+
+// fakeGitLabs are the fake gitlab.com fakeAPI stood up beside the fake GitHub,
+// so that no lookup of a GitLab host goes to the real one
+var fakeGitLabs sync.Map
+
+// fakeGL is the fake gitlab.com of this test, which fakeAPI started.
+func fakeGL(t *testing.T) *fakegitlab.Server {
+	t.Helper()
+	s, ok := fakeGitLabs.Load(t)
+	if !ok {
+		t.Fatal("fakeGL needs fakeAPI first")
+	}
+	srv, _ := s.(*fakegitlab.Server)
+	return srv
 }
 
 func TestReservedShimNames_ExcludesOwner(t *testing.T) {

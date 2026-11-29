@@ -13,6 +13,7 @@ import (
 
 	"github.com/meop/ghpm/internal/config"
 	"github.com/meop/ghpm/internal/fakegh"
+	"github.com/meop/ghpm/internal/fakegitlab"
 	"github.com/meop/ghpm/internal/gh"
 	"github.com/meop/ghpm/internal/gitlab"
 	"github.com/meop/ghpm/internal/provider"
@@ -23,6 +24,7 @@ import (
 // and a fake probe, with an empty registry and manifest the test fills.
 type env struct {
 	gh       *fakegh.Server
+	gl       *fakegitlab.Server
 	probe    *fakegh.Probe
 	manifest *config.Manifest
 	hosts    *provider.Hosts
@@ -37,7 +39,7 @@ func newEnv(t *testing.T) *env {
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "AppData", "Local"))
-	e := &env{gh: fakegh.New(t), probe: fakegh.NewProbe(), manifest: manifest.New(), registry: config.Registry{}}
+	e := &env{gh: fakegh.New(t), gl: fakegitlab.New(t), probe: fakegh.NewProbe(), manifest: manifest.New(), registry: config.Registry{}}
 	old := provider.ProbeClient
 	provider.ProbeClient = e.probe.Client()
 	t.Cleanup(func() { provider.ProbeClient = old })
@@ -69,7 +71,18 @@ func (e *env) ghe(host string) {
 	e.manifest.Hosts[host] = manifest.Host{Provider: provider.GitHub}
 }
 
-func (e *env) calls() int { return len(e.gh.Calls()) + len(e.probe.Calls()) }
+// glRelease puts a release of tag on project of the fake gitlab.com, or of a self-managed host's when host is not "".
+func (e *env) glRelease(host, project string, tags ...string) {
+	s := e.gl
+	if host != "" {
+		s = e.gl.Host(host)
+	}
+	for _, tag := range tags {
+		s.AddRelease(project, fakegitlab.Release{Tag: tag})
+	}
+}
+
+func (e *env) calls() int { return len(e.gh.Calls()) + len(e.gl.Calls()) + len(e.probe.Calls()) }
 
 func sources(ms []resolve.Match) []string {
 	var out []string
@@ -253,30 +266,34 @@ func TestOrgProject_LooksUpEveryKnownHostInHostOrder(t *testing.T) {
 	e.release("a.example.com", "org/tool", "v2.0.0")
 	e.release("b.example.com", "org/tool", "v3.0.0")
 	e.release("b.example.com", "org/only-b", "v1.0.0")
+	e.glRelease("", "org/tool", "v9.0.0")
 
 	out, err := e.r.Resolve(ctx, "org/tool", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"github.com/org/tool", "a.example.com/org/tool", "b.example.com/org/tool"}
+	want := []string{"github.com/org/tool", "gitlab.com/org/tool", "a.example.com/org/tool", "b.example.com/org/tool"}
 	if got := sources(out.Matches); !slices.Equal(got, want) {
 		t.Fatalf("matches %v, want %v", got, want)
 	}
-	for i, m := range out.Matches {
-		if m.Name != "tool" || m.Release == nil || m.Release.TagName != "v"+string(rune('1'+i))+".0.0" {
+	for i, tag := range []string{"v1.0.0", "v9.0.0", "v2.0.0", "v3.0.0"} {
+		if m := out.Matches[i]; m.Name != "tool" || m.Release == nil || m.Release.TagName != tag {
 			t.Errorf("match %d: %+v", i, m)
 		}
 	}
-	// gitlab.com is a known host, but GitLab is not supported yet: neither a match nor a failure
-	if status(out, "gitlab.com") != resolve.Unsupported || len(out.Failed) != 0 {
-		t.Errorf("gitlab.com: %v, failed %v", status(out, "gitlab.com"), out.Failed)
+	if len(out.Failed) != 0 {
+		t.Errorf("failed %v", out.Failed)
 	}
 	if got := hostsOf(out.Results); !slices.Equal(got, []string{"github.com", "gitlab.com", "a.example.com", "b.example.com"}) {
 		t.Errorf("results in host order: %v", got)
 	}
 
-	// one on a single host is one match
+	// GitLab answers for the project like any host: absent where it has none
 	out, _ = e.r.Resolve(ctx, "org/only-b", "")
+	if status(out, "gitlab.com") != resolve.Absent {
+		t.Errorf("gitlab.com: %v", status(out, "gitlab.com"))
+	}
+	// one on a single host is one match
 	if got := sources(out.Matches); !slices.Equal(got, []string{"b.example.com/org/only-b"}) {
 		t.Errorf("%v", got)
 	}
@@ -358,7 +375,7 @@ func TestOrgProject_PathsOfGroupsAreNotGitHubProjects(t *testing.T) {
 	if n := len(e.gh.Calls()) + len(e.gh.Host("ghe.example.com").Calls()); n != 0 {
 		t.Errorf("GitHub's projects are owner/repo; a longer path needs no request to say it is not one: %d", n)
 	}
-	if status(out, "github.com") != resolve.Absent || status(out, "ghe.example.com") != resolve.Absent || status(out, "gl.example.org") != resolve.Unsupported {
+	if status(out, "github.com") != resolve.Absent || status(out, "ghe.example.com") != resolve.Absent || status(out, "gl.example.org") != resolve.Absent {
 		t.Errorf("%+v", out.Results)
 	}
 }
@@ -409,7 +426,7 @@ func TestFind_ListsEveryHostsResult(t *testing.T) {
 	}
 	want := map[string]resolve.Status{
 		"github.com":       resolve.Found,
-		"gitlab.com":       resolve.Unsupported,
+		"gitlab.com":       resolve.Absent,
 		"ghe.example.com":  resolve.Absent,
 		"down.example.com": resolve.Failed,
 	}

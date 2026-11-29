@@ -49,7 +49,11 @@ func (r *Router) GetLatestRelease(ctx context.Context, source string) (Release, 
 	if err != nil {
 		return Release{}, err
 	}
-	return p.GetLatestRelease(ctx, source)
+	rel, err := p.GetLatestRelease(ctx, source)
+	if err != nil {
+		return Release{}, err
+	}
+	return ResolvePointer(ctx, p, source, rel)
 }
 
 func (r *Router) GetReleaseByTag(ctx context.Context, source, tag string) (Release, error) {
@@ -57,7 +61,11 @@ func (r *Router) GetReleaseByTag(ctx context.Context, source, tag string) (Relea
 	if err != nil {
 		return Release{}, err
 	}
-	return p.GetReleaseByTag(ctx, source, tag)
+	rel, err := p.GetReleaseByTag(ctx, source, tag)
+	if err != nil {
+		return Release{}, err
+	}
+	return ResolvePointer(ctx, p, source, rel)
 }
 
 func (r *Router) FindLatestMatching(ctx context.Context, source string, c config.Constraint) (Release, error) {
@@ -65,7 +73,11 @@ func (r *Router) FindLatestMatching(ctx context.Context, source string, c config
 	if err != nil {
 		return Release{}, err
 	}
-	return p.FindLatestMatching(ctx, source, c)
+	rel, err := p.FindLatestMatching(ctx, source, c)
+	if err != nil {
+		return Release{}, err
+	}
+	return ResolvePointer(ctx, p, source, rel)
 }
 
 func (r *Router) ListReleases(ctx context.Context, source string) ([]Release, error) {
@@ -82,6 +94,51 @@ func (r *Router) DownloadAsset(ctx context.Context, source, tag, pattern, dest s
 		return err
 	}
 	return p.DownloadAsset(ctx, source, tag, pattern, dest)
+}
+
+func (r *Router) Checksums(ctx context.Context, source string, rel Release, assets []Asset) (map[string]string, error) {
+	p, err := r.For(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	return p.Checksums(ctx, source, rel, assets)
+}
+
+// Login is the login tok belongs to on host, whichever provider it speaks. The
+// provider host is known to speak is used; for a host not yet known, the host's
+// APIs are asked for the token's user, which tells the provider too. It gives
+// the provider's name with the login.
+func (r *Router) Login(ctx context.Context, host, tok string) (prov, login string, err error) {
+	if err := ValidHost(host); err != nil {
+		return "", "", err
+	}
+	if err := r.Hosts.Conflict(host); err != nil {
+		return "", "", err
+	}
+	if prov, ok := r.Hosts.Known(host); ok {
+		return r.userOn(ctx, prov, host, tok)
+	}
+	prov, login, err = ProbeUser(ctx, ProbeClient, host, tok)
+	if err != nil {
+		return "", "", err
+	}
+	r.Hosts.Found(host, prov)
+	return prov, login, nil
+}
+
+// User is the login tok belongs to on host, as the provider host speaks gives it.
+func (r *Router) User(ctx context.Context, host, tok string) (string, error) {
+	_, login, err := r.Login(ctx, host, tok)
+	return login, err
+}
+
+func (r *Router) userOn(ctx context.Context, prov, host, tok string) (string, string, error) {
+	p, ok := r.Impl[prov]
+	if !ok {
+		return "", "", fmt.Errorf("%s: no %s provider", host, prov)
+	}
+	login, err := p.User(ctx, host, tok)
+	return prov, login, err
 }
 
 // BatchLatestVersions hands each provider the items of its hosts, in one batch

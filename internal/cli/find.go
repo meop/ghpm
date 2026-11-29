@@ -55,7 +55,7 @@ func runFind(cmd *cobra.Command, args []string) error {
 	if cmd != nil && cmd.Context() != nil {
 		ctx = cmd.Context()
 	}
-	// a slashed name is looked up on the hosts, which takes a token
+	// a slashed name is looked up on the hosts
 	onHosts := slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "/") })
 	ci, err := initCommand(ctx, cmdOptions{Manifest: true, Registry: true, GH: onHosts})
 	if err != nil {

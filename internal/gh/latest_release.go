@@ -35,9 +35,7 @@ func releaseStreamRank(rel Release) int {
 }
 
 // selectLatestRelease applies the stream precedence above. The selected tag is
-// fetched again to retain the full asset data that gh release list omits, via
-// viewRelease rather than getReleaseView so that GetLatestRelease stays the one
-// place a latest-release lookup resolves a pointer.
+// fetched again to retain the full asset data that gh release list omits.
 func selectLatestRelease(ctx context.Context, r repoRef, current Release) (Release, error) {
 	// A normal v<semver> release is already our highest-priority stream. For
 	// unknown styles, retain GitHub's choice instead of adding a list call just

@@ -37,6 +37,14 @@ func (stubProvider) DownloadAsset(context.Context, string, string, string, strin
 	return fmt.Errorf("unexpected")
 }
 
+func (stubProvider) Checksums(context.Context, string, provider.Release, []provider.Asset) (map[string]string, error) {
+	return nil, fmt.Errorf("unexpected")
+}
+
+func (stubProvider) User(context.Context, string, string) (string, error) {
+	return "", fmt.Errorf("unexpected")
+}
+
 func (stubProvider) BatchLatestVersions(_ context.Context, items []provider.BatchItem, _ string) []provider.BatchResult {
 	out := make([]provider.BatchResult, len(items))
 	for i, it := range items {

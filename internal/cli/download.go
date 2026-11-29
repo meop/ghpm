@@ -132,7 +132,14 @@ func runDownload(cmd *cobra.Command, args []string) error {
 			continue
 		}
 		job := p.job
-		job.chosen = chosen
+		checked, err := withChecksums(ctx, client, job.source, job.release, []provider.Asset{chosen})
+		if err != nil {
+			printFail(cfg, "%s: %v", p.job.name, err)
+			hadErrors = true
+			failedItems = append(failedItems, failedItem{name: p.job.name, reason: err.Error()})
+			continue
+		}
+		job.chosen = checked[0]
 		ready = append(ready, job)
 	}
 	if len(ready) == 0 {
