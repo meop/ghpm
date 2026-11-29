@@ -373,6 +373,56 @@ func TestScoreAsset_HasNegative(t *testing.T) {
 	}
 }
 
+// dprint's release names its Android builds x86_64-linux-android, beside
+// x86_64-unknown-linux-gnu: on Linux the Android one tied and won. iOS and Apple's other
+// mobile systems are kept off macOS the same way.
+func TestSelectAssetAuto_MobileBuildsAreNotDesktop(t *testing.T) {
+	assets := []gh.Asset{
+		{Name: "dprint-x86_64-linux-android.zip", Size: 100},
+		{Name: "dprint-x86_64-unknown-linux-gnu.zip", Size: 100},
+		{Name: "dprint-aarch64-linux-android.zip", Size: 100},
+		{Name: "dprint-aarch64-unknown-linux-gnu.zip", Size: 100},
+	}
+	for _, goarch := range []string{"amd64", "arm64"} {
+		for _, a := range assets {
+			sr := scoreAssetForHost(a.Name, "dprint", "linux", goarch)
+			android := strings.Contains(a.Name, "android")
+			if android && !sr.hasNeg {
+				t.Errorf("%s on linux/%s: an Android build must be excluded", a.Name, goarch)
+			}
+		}
+		sr := scoreAssetForHost("dprint-x86_64-linux-android.zip", "dprint", "android", "amd64")
+		if sr.hasNeg || !sr.osMatch {
+			t.Errorf("on android the Android build must match: %+v", sr)
+		}
+	}
+	for _, c := range []struct{ name, goos, goarch string }{
+		{"tool-aarch64-apple-ios.zip", "darwin", "arm64"},
+		{"tool-aarch64-apple-ios-sim.zip", "darwin", "arm64"},
+		{"tool-ipados-arm64-darwin.zip", "darwin", "arm64"},
+		{"tool-aarch64-apple-tvos.zip", "darwin", "arm64"},
+		{"tool-aarch64-apple-watchos.zip", "darwin", "arm64"},
+		{"tool-aarch64-apple-visionos.zip", "darwin", "arm64"},
+		{"tool-arm64-android-linux.tar.gz", "linux", "arm64"},
+	} {
+		if sr := scoreAssetForHost(c.name, "tool", c.goos, c.goarch); !sr.hasNeg {
+			t.Errorf("%s on %s/%s: a mobile build must be excluded", c.name, c.goos, c.goarch)
+		}
+	}
+	if sr := scoreAssetForHost("tool-aarch64-apple-darwin.zip", "tool", "darwin", "arm64"); sr.hasNeg || !sr.osMatch {
+		t.Errorf("the macOS build must still match on darwin: %+v", sr)
+	}
+	if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+		ac, err := SelectAssetAuto(assets, testCfg(), "", "dprint")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ac.Chosen.Name != "dprint-x86_64-unknown-linux-gnu.zip" {
+			t.Errorf("expected the GNU build, got Chosen=%q Compatible=%v", ac.Chosen.Name, ac.Compatible)
+		}
+	}
+}
+
 // covers hosts osNames/archNames has no entry for (e.g. freebsd, loong64)
 func TestScoreAssetForHost_UnlistedHost(t *testing.T) {
 	cases := []struct {

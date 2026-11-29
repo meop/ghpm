@@ -18,10 +18,19 @@ var ErrSkip = ui.ErrSkip
 var ErrNoCompatibleAsset = errors.New("no compatible assets found")
 
 var osNames = map[string][]string{
-	"darwin":  {"darwin", "macos", "mac", "osx"},
-	"linux":   {"linux", "lin"},
-	"windows": {"windows", "win"},
+	"android":  {"android"},
+	"darwin":   {"darwin", "macos", "mac", "osx"},
+	"ios":      {"ios", "ipados", "iphoneos"},
+	"linux":    {"linux", "lin"},
+	"tvos":     {"tvos"},
+	"visionos": {"visionos", "xros"},
+	"watchos":  {"watchos"},
+	"windows":  {"windows", "win"},
 }
+
+// mobileOS are systems whose builds also name the desktop system they derive from
+// (x86_64-linux-android, aarch64-apple-ios-darwin): such a build runs only on its own.
+var mobileOS = []string{"android", "ios", "tvos", "visionos", "watchos"}
 
 var archNames = map[string][]string{
 	"arm64": {"arm64", "aarch64"},
@@ -441,6 +450,11 @@ func scoreAssetForHost(name, pkgName, goos, goarch string) scoreResult {
 	}
 	if hasUnknownExt(strings.ToLower(name)) {
 		r.hasNeg = true
+	}
+	for _, mobile := range mobileOS {
+		if goos != mobile && osKeys[mobile] > 0 {
+			r.hasNeg = true
+		}
 	}
 
 	return r
