@@ -11,8 +11,10 @@ import (
 
 	"github.com/meop/golie/ui"
 
+	"github.com/meop/gitbin/internal/asset"
 	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/shim"
+	"github.com/meop/gitbin/internal/store"
 )
 
 func newRemoveCmd() *cobra.Command {
@@ -73,7 +75,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 	for _, t := range targets {
 		baseName, _, _ := config.ParseVersionSuffix(t.key)
 		source := manifest.Sources[baseName]
-		rows = append(rows, []string{t.key, t.pkg.Version, t.pkg.Pin, source, strings.Join(t.pkg.Assets, ", ")})
+		rows = append(rows, []string{t.key, t.pkg.Version, t.pkg.Pin, source, strings.Join(shownAssets(source, t.pkg), ", ")})
 	}
 	colors := []func(string) string{nil, colorfn(cfg, "info"), nil, nil, nil}
 	if !ui.Gate([]string{"name", "version", "pin", "source", "assets"}, rows, colors, fmt.Sprintf("uninstall %d package(s)", len(targets))) {
@@ -141,4 +143,30 @@ func runRemove(cmd *cobra.Command, args []string) error {
 		return errSilent
 	}
 	return nil
+}
+
+// shownAssets are pkg's assets as the files they are, not the templates the
+// manifest keeps: by the release's downloads where they are still there
+func shownAssets(source string, pkg config.PackageEntry) []string {
+	var have []string
+	tag := pkg.Tag
+	if tag == "" {
+		tag = pkg.Version
+	}
+	if dir, err := store.ReleaseDir(source, tag); err == nil {
+		if entries, err := os.ReadDir(dir); err == nil {
+			for _, e := range entries {
+				have = append(have, e.Name())
+			}
+		}
+	}
+	version := pkg.Version
+	if pkg.Tag != "" {
+		version = config.NormalizeVersion(pkg.Tag)
+	}
+	out := make([]string, len(pkg.Assets))
+	for i, a := range pkg.Assets {
+		out[i] = asset.Shown(a, version, have)
+	}
+	return out
 }

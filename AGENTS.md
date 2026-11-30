@@ -397,8 +397,10 @@ change) is `asset.Templatize` of them: the release's version as it is in the nam
 arch as the matcher knows them, as `{version}`, `{os}`, `{arch}`, only when `MatchTemplate` gives the name back. The
 version is that of the tag the assets hang off (`Release.DownloadTag`), so a pointer hop is no obstacle. Sync expands
 them for the new release (`resolvePriorAsset`, `expandBinKeys`), where `{os}` and `{arch}` are any spelling the matcher
-knows for the host, in any case. A string with no placeholder is an older manifest's, and is found by hint.
-`selectAndNameBins` keeps each executable's file name as its shim name unless the user renames it at the prompt.
+knows for the host, in any case. A string with no placeholder is an older manifest's, and is found by hint. Templates
+are never printed: output shows the file a template names (`asset.Shown`, by the release's downloads, else the host's
+usual spelling). `selectAndNameBins` keeps each executable's file name as its shim name unless the user renames it at
+the prompt.
 
 **Unattended** — `asset.Unattended` is no terminal or `--non-interactive` (`!ui.Interactive()`); `--yes` is not part of
 it, and answers only yes/no confirmations (`ui.Confirm`): with a terminal every asset, bin, font and rename picker is

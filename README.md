@@ -278,8 +278,8 @@ against their signature by the meop release key. Shims keep the wedge they were 
 - `sync` keeps the choices you made at install time — which asset, which binaries to add, what to name them — as long as
   a release offers the same ones; if that set changes, it asks again from scratch. They are kept as templates, the
   version and your system and architecture in a name written `{version}`, `{os}` and `{arch}`
-  (`jq-{version}-{os}-{arch}`), so the next release's file is found by name. An executable keeps its file's name unless
-  you rename it at the prompt
+  (`jq-{version}-{os}-{arch}`), so the next release's file is found by name. Output always shows the real file names. An
+  executable keeps its file's name unless you rename it at the prompt
 - `--yes` answers only the yes/no confirmations: with a terminal, every asset, executable, font and rename picker is
   still shown
 - With `--non-interactive` or no terminal, nothing is ever waited on. A choice is made only where there is none: the

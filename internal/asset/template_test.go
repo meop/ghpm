@@ -136,3 +136,28 @@ func TestUnattended_PromptsNeverWait(t *testing.T) {
 		t.Errorf("the only font is taken: %v, %v", sel, err)
 	}
 }
+
+// output shows a template as the file it names, never its placeholders
+func TestShown(t *testing.T) {
+	tmpl := Templatize("jq-1.7.1-"+hostName(), "1.7.1", "jq")
+	if !HasPlaceholder(tmpl) {
+		t.Skip("no host spelling to templatize on this platform")
+	}
+	if got := Shown(tmpl, "1.7.1", []string{"other", "jq-1.7.1-" + hostName()}); got != "jq-1.7.1-"+hostName() {
+		t.Errorf("by the files there: %q", got)
+	}
+	if got := Shown(tmpl, "1.7.1", []string{"jq-b12774-" + hostName()}); got != "jq-b12774-"+hostName() {
+		t.Errorf("by a pointer's other version: %q", got)
+	}
+	if got := Shown(tmpl, "1.7.1", nil); HasPlaceholder(got) {
+		t.Errorf("with no files, still no placeholders: %q", got)
+	}
+	if got := Shown("plain.tar.gz", "1", nil); got != "plain.tar.gz" {
+		t.Errorf("%q", got)
+	}
+}
+
+func hostName() string {
+	o, a := hostSpellings()
+	return o[0] + "-" + a[0]
+}

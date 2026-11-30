@@ -1,6 +1,7 @@
 package asset
 
 import (
+	"path"
 	"runtime"
 	"slices"
 	"sort"
@@ -146,4 +147,29 @@ func hostSpellings() (osSpell, archSpell []string) {
 		archSpell = []string{runtime.GOARCH}
 	}
 	return osSpell, archSpell
+}
+
+// Shown is what tmpl names, for output: the one of have (the files there are, such
+// as a release's downloads) that it names at version, else tmpl with version and
+// the host's usual os and arch spelling put in. A name with no placeholder is
+// returned as it is.
+func Shown(tmpl, version string, have []string) string {
+	if !HasPlaceholder(tmpl) {
+		return tmpl
+	}
+	for _, h := range have {
+		if MatchTemplate(tmpl, version, h) {
+			return h
+		}
+	}
+	// the assets of a release reached by a pointer are named by another tag's version
+	for _, pattern := range expansions(tmpl, "*") {
+		for _, h := range have {
+			if ok, _ := path.Match(pattern, strings.ToLower(h)); ok {
+				return h
+			}
+		}
+	}
+	osSpell, archSpell := hostSpellings()
+	return strings.NewReplacer(versionToken, version, osToken, osSpell[0], archToken, archSpell[0]).Replace(tmpl)
 }
