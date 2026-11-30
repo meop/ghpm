@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meop/golie/ui"
 	"github.com/meop/golie/vendored"
 
 	"github.com/meop/gitbin/internal/config"
@@ -26,7 +27,6 @@ func runPull(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer ci.close()
-	cfg := ci.cfg
 
 	var hadErrors bool
 	ctx := context.Background()
@@ -38,13 +38,13 @@ func runPull(cmd *cobra.Command, args []string) error {
 	} {
 		from, to, err := tool.refresh(ctx)
 		if err != nil {
-			printFail(cfg, "%s: %v", vendored.Label(tool.name), err)
+			ui.Fail("%s: %v", vendored.Label(tool.name), err)
 			hadErrors = true
 			continue
 		}
-		printPass(cfg, "%s", vendored.Said(vendored.Label(tool.name), from, to))
+		ui.Pass("%s", vendored.Said(vendored.Label(tool.name), from, to))
 		if tool.name == "wedge" && from != "" && from != to {
-			print("%s: shims keep the wedge that stamped them until [gitbin renew]", vendored.Label("wedge"))
+			ui.Out("%s: shims keep the wedge that stamped them until [gitbin renew]", vendored.Label("wedge"))
 		}
 	}
 
@@ -56,15 +56,15 @@ func runPull(cmd *cobra.Command, args []string) error {
 		// In every other case each source's own result carries its own error,
 		// which the loop below already surfaces per-source; this top-level err
 		// is otherwise redundant with those.
-		printFail(cfg, "%v", err)
+		ui.Fail("%v", err)
 		return errSilent
 	}
 	for _, r := range syncResults {
 		if r.Err != nil {
-			printFail(cfg, "%s: %v", config.RegistryLabel(r.Source), r.Err)
+			ui.Fail("%s: %v", config.RegistryLabel(r.Source), r.Err)
 			hadErrors = true
 		} else {
-			printPass(cfg, "%s", vendored.Said(config.RegistryLabel(r.Source), r.From, r.To))
+			ui.Pass("%s", vendored.Said(config.RegistryLabel(r.Source), r.From, r.To))
 		}
 	}
 	if hadErrors {

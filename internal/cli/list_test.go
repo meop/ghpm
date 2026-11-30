@@ -238,11 +238,17 @@ func TestRunList_WithPackages(t *testing.T) {
 			"fzf": {Version: "0.58.0", Pin: "latest", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}},
 		},
 	})
-	longNames = true
-	defer func() { longNames = false }()
+	var buf bytes.Buffer
+	ui.SetOutput(&buf)
+	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
+	ui.SetNames(ui.NamesLong)
+	defer ui.SetNames(ui.NamesOff)
 
 	if err := runList(nil, nil); err != nil {
 		t.Fatal(err)
+	}
+	if got := buf.String(); got != "fzf\n" {
+		t.Errorf("long names printed %q", got)
 	}
 }
 
@@ -263,9 +269,9 @@ func TestRunList_NamesModeIsSilentWhenThereIsNothingToName(t *testing.T) {
 		t.Fatalf("without the flag the empty list is said, got %q", buf.String())
 	}
 
-	for _, flag := range []*bool{&longNames, &shortNames} {
+	for _, mode := range []ui.NamesMode{ui.NamesLong, ui.NamesShort} {
 		buf.Reset()
-		*flag = true
+		ui.SetNames(mode)
 		err := runList(nil, nil)
 		if err == nil {
 			writeManifest(t, &config.Manifest{
@@ -275,7 +281,7 @@ func TestRunList_NamesModeIsSilentWhenThereIsNothingToName(t *testing.T) {
 			err = runList(nil, []string{"nothing-by-this-name"})
 			writeManifest(t, &config.Manifest{Sources: map[string]string{}, Extracts: map[string]config.PackageEntry{}})
 		}
-		*flag = false
+		ui.SetNames(ui.NamesOff)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -298,11 +304,17 @@ func TestRunList_LongNames(t *testing.T) {
 			"rg":  {Version: "14.1.0"},
 		},
 	})
-	longNames = true
-	defer func() { longNames = false }()
+	var buf bytes.Buffer
+	ui.SetOutput(&buf)
+	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
+	ui.SetNames(ui.NamesLong)
+	defer ui.SetNames(ui.NamesOff)
 
 	if err := runList(nil, nil); err != nil {
 		t.Fatal(err)
+	}
+	if got := buf.String(); got != "fzf\nrg\n" {
+		t.Errorf("long names printed %q", got)
 	}
 }
 
@@ -319,10 +331,16 @@ func TestRunList_ShortNames(t *testing.T) {
 			"rg":  {Version: "14.1.0"},
 		},
 	})
-	shortNames = true
-	defer func() { shortNames = false }()
+	var buf bytes.Buffer
+	ui.SetOutput(&buf)
+	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
+	ui.SetNames(ui.NamesShort)
+	defer ui.SetNames(ui.NamesOff)
 
 	if err := runList(nil, nil); err != nil {
 		t.Fatal(err)
+	}
+	if got := buf.String(); got != "fzf rg\n" {
+		t.Errorf("short names printed %q", got)
 	}
 }

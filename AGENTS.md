@@ -271,24 +271,25 @@ tables per op, and the second appears only when a second decision round is actua
 skipped when a package has nothing to create). All prompting follows the first gate, so a command never opens cold with
 a prompt; the lone exception is the numbered pick (`chooseSource`), which resolves _which_ of several hosts' projects a
 name means before anything can be tabulated. The gate itself (preview table → dry-run bail → confirm) is the shared
-`gate()` helper in `table.go` — all four commands route through it rather than hand-rolling the table+confirm. **The `✓
-N` completion line always has a `✗ M failed` counterpart when anything failed** — a real report was one package's shim
+`ui.Gate` (golie) — all four commands route through it rather than hand-rolling the table+confirm. **The `✓ N`
+completion line always has a `✗ M failed` counterpart when anything failed** — a real report was one package's shim
 create failing mid-run for an unrelated reason (a locked binary from a running process) while everything else installed
 fine, and the run ended with only the `✓` line: no signal, several screens after the inline `✗ pkg: reason` line that
 had already scrolled by, that anything was wrong. This is a normal build-tool/compiler pattern, not the close-proximity
 duplication the app avoids elsewhere (see `internal/cli/upgrade.go`'s dropped "found asset" line, git history) — that
 was two adjacent lines naming the same subject back to back; an inline `✗` at the moment of failure and a closing report
 screens later serve different purposes (live feedback vs. an end-of-run summary you don't have to scroll for) and both
-stay. Every command threads one `failedItems []failedItem` (`{name, reason}`, `internal/cli/helpers.go`) through its
-whole run alongside the existing inline `printFail` calls — same `err`/message, captured instead of only printed — and
-closes with the shared `printFailedTable(cfg, noun, failedItems)` right after the `✓` line, rendering a `name`/`reason`
-table so the failure's _reason_ is guaranteed to still be on screen even if the inline line already scrolled by. Where a
-single package can rack up several sub-failures in one pass (`add`'s shim/font loop, `sync`'s bin/font carry-vs-reprompt
-loop), only the _first_ reason is kept and one item is appended per _package_, not per sub-failure — same "one
-representative error" rule `downloadAllAssets` already uses. `printFailedTable` is called at every early-return point
-too (`len(resolved) == 0`, etc.), so a run that fails before ever reaching a `✓` line still reports what failed instead
-of exiting silent. It is a step of its own, so it asks for its blank before it (`sep()`, none if it is the first output)
-and none after.
+stay. Every command threads one `failedItems []ui.Failure` (`{Name, Reason}`) through its whole run alongside the
+existing inline `ui.Fail` calls — same `err`/message, captured instead of only printed — and closes with golie's
+`ui.Failures(noun, failedItems, args, pkgOf)` right after the `✓` line, rendering a `name`/`reason` table so the
+failure's _reason_ is guaranteed to still be on screen even if the inline line already scrolled by. Where a single
+package can rack up several sub-failures in one pass (`add`'s shim/font loop, `sync`'s bin/font carry-vs-reprompt loop),
+only the _first_ reason is kept and one item is appended per _package_, not per sub-failure — same "one representative
+error" rule `downloadAllAssets` already uses. `ui.Failures` is called at every early-return point too (`len(resolved) ==
+0`, etc.), so a run that fails before ever reaching a `✓` line still reports what failed instead of exiting silent. It
+is a step of its own, so it asks for its blank before it (none if it is the first output) and none after. The rows keep
+the order the names were typed in (`pkgOf` says a pinned key, `rg@15`, is the package `rg` was typed as); a run over the
+whole manifest has no names typed, and its rows are by name.
 
 **Commit and rollback** — the manifest entry is the _commit point_ of every mutating op, and nothing partial is ever
 recorded. A package is journalled (`internal/cli/journal.go`) as it mutates the filesystem: each extraction, shim stamp,
@@ -400,7 +401,7 @@ knows for the host, in any case. A string with no placeholder is an older manife
 `selectAndNameBins` keeps each executable's file name as its shim name unless the user renames it at the prompt.
 
 **Unattended** — `asset.Unattended` is no terminal or `--non-interactive` (`!ui.Interactive()`); `--yes` is not part of
-it, and answers only yes/no confirmations (`promptConfirm`): with a terminal every asset, bin, font and rename picker is
+it, and answers only yes/no confirmations (`ui.Confirm`): with a terminal every asset, bin, font and rename picker is
 still shown, and `add` still confirms the asset. Unattended, every `asset` prompt takes its automatic answer or fails
 naming the package and the candidates, so no command waits on stdin it cannot get an answer from. The automatic answer
 is only where there is no choice: an asset that was picked or the only compatible one, a single executable or font, and
@@ -573,11 +574,11 @@ preview something else would be a real write. Never add it to `upgrade`, and nev
 release. GitHub itself is reached through `internal/ghapi`, never a vendored `gh`.
 
 **Remove** — per arg: look up the installed manifest entry (`not installed` for a miss) → **gate table**
-(name/version/pin/source/assets) via the shared `gate()` helper + confirm, same as add/sync/download/upgrade (dry-run
-shows the same table, not a bespoke text listing). Only after opt-in: delete each package's shims, then its fonts, then
-its extract dir, and only then drop its manifest entry — all local filesystem work, so this stays a plain sequential
-loop (no `parallel.Run`; there's no network I/O to overlap) — then a single `✓ uninstalled N package(s)` line, not a `✓`
-per package. Nothing here can be rolled back, so that order _is_ the safety: a shim that will not delete (a binary the
+(name/version/pin/source/assets) via the shared `ui.Gate`, same as add/sync/download/upgrade (dry-run shows the same
+table, not a bespoke text listing). Only after opt-in: delete each package's shims, then its fonts, then its extract
+dir, and only then drop its manifest entry — all local filesystem work, so this stays a plain sequential loop (no
+`parallel.Run`; there's no network I/O to overlap) — then a single `✓ uninstalled N package(s)` line, not a `✓` per
+package. Nothing here can be rolled back, so that order _is_ the safety: a shim that will not delete (a binary the
 running shell holds open) is a package failure, not a warning, and leaves the package fully described in the manifest —
 extract dir and all — so the retry that finishes the job has everything it needs. Dropping the entry there would strand
 the shim as an orphan only tidy could name.
@@ -608,47 +609,47 @@ A blank line means the run has moved to the next step of its flow. Nothing else 
 
 The rule is the same, word for word, in golie, gitbin, goup, shire, wut and wut-config.
 
-Here: everything prints through golie's `ui`, and `sep()` is its `Break`. The steps are the ones in **Flow model**: what
-was asked for, the gate (its table, then its confirm), the work (downloads, bins and fonts found, shims, the `✓` line
-that closes it), and what failed (the failed table); each item's block in a per-item listing (`find`, `info`) is one
-too. `promptConfirm` asks for the confirm's blank under `--yes`.
+Here: everything prints through golie's `ui`, with no wrapper of gitbin's between, and the root command hands it what
+`--yes`, `--dry-run`, `--verbose` and the name flags set. The steps are the ones in **Flow model**: what was asked for,
+the gate (its table, then its confirm), the work (downloads, bins and fonts found, shims, the `✓` line that closes it),
+and what failed (the failed table); each item's block in a per-item listing (`find`, `info`) is one too.
 
 ### How
 
-- `ui.Break()` (aliased as `sep()` in `cli`) _requests_ a blank line; the blank is only emitted immediately before the
-  next real output. It is idempotent and self-guarding: no leading blank (a Break before any output is a no-op), no
-  double blank (consecutive Breaks collapse), no trailing blank (a Break with nothing after it never prints).
-- Because of this, you can call `sep()` at the **top of any per-item loop** unconditionally — even iterations that print
-  nothing are safe (no stray or double blank). This is the normal way to blank-separate per-package blocks;
+- `ui.Break()` _requests_ a blank line; the blank is only emitted immediately before the next real output. It is
+  idempotent and self-guarding: no leading blank (a Break before any output is a no-op), no double blank (consecutive
+  Breaks collapse), no trailing blank (a Break with nothing after it never prints).
+- Because of this, you can call `ui.Break()` at the **top of any per-item loop** unconditionally — even iterations that
+  print nothing are safe (no stray or double blank). This is the normal way to blank-separate per-package blocks;
   `add`/`sync`/`info`/`find` all do it.
 - Blank lines appear only where code calls `Break()`. There is no "Enter provides separation" reset to manage anymore.
 - **Prompts**: `ui.Prompt(body)` asks for a prompt's blank (`Break`), and so does every `ui.Menu`, so a menu shown again
-  inside one prompt ("show more") gets its own. Do **not** hand-roll prompt spacing with `sep()`/`Break()` at call sites
-  — route through `Prompt`. Download/install progress is part of the work it serves: `downloadAllAssets`
-  (`internal/cli/helpers.go`, shared by `add`/`sync`/`download`) ends without a `sep()`, and whatever starts a new step
-  after it (a prompt, a gate table) brings its own blank.
+  inside one prompt ("show more") gets its own. Do **not** hand-roll prompt spacing with `Break()` at call sites — route
+  through `Prompt`. Download/install progress is part of the work it serves: `downloadAllAssets`
+  (`internal/cli/helpers.go`, shared by `add`/`sync`/`download`) ends without a `Break()`, and whatever starts a new
+  step after it (a prompt, a gate table) brings its own blank.
 - **Dry run always leaves a closing message**: a bare preview table followed by silence is indistinguishable from a
-  hang, so every dry-run bail prints `msgDryRun` ("dry run, no changes made") after a `sep()`, instead of just
-  returning. This is the shared `gate()` helper (covers add/sync/download/upgrade/remove) plus each of tidy's five
-  per-category preview tables (`cleanBrokenInstalls`, `cleanOrphanedFonts`, `cleanOrphanedBinShims`,
-  `cleanOrphanedExtracts`, `cleanOrphanedReleases`). `tidy --all`'s dry-run path is the one exception — it already
-  prints a more specific message naming the directory that would be removed, so it doesn't also need the generic one.
-- **Confirm**: `ui.Confirm` asks for its blank before the question and none after. Under `--yes` there is no confirm
-  line, so `promptConfirm` asks for the blank itself.
+  hang, so every dry-run bail says `ui.PreviewMsg` ("dry run, no changes made", worded once in golie) after a `Break`,
+  instead of just returning. This is `ui.Gate` (covers add/sync/download/upgrade/remove), which tidy's per-category
+  preview tables go through too. `tidy --all`'s dry-run path is the one exception — it already prints a more specific
+  message naming the directory that would be removed, so it doesn't also need the generic one.
+- **Confirm**: `ui.Confirm` asks for its blank before the question and none after. Under `--yes` (`ui.SetAssumeYes`)
+  there is no confirm line, so `Confirm` asks for the blank itself.
 - Output styling: `Out` (plain), `Warn`/`Fail`/`Pass` (role-prefixed, colored via the injected resolver), `Table`
-  (renders as one Break-separated block — output, not a prompt, so leading `Break` only). `cli` wraps these as
-  `print`/`printWarn`/`printFail`/`printPass`/`printTable`; the `*config.Settings` arg on the `cli` wrappers is
-  vestigial (color comes from the resolver set in `initCommand`) and ignored. `-v` turns on golie's `ui.Verbose`, which
-  writes to stderr what gitbin does on its own: the vendored mallet's checks and installs (`golie/vendored`). The
-  `"info"` color role still exists and is used as a `Table` column colorizer (`list`, `remove`), but there is no
-  `ui.Info` primitive — it was removed and this doc previously kept referencing it after the fact.
+  (renders as one Break-separated block — output, not a prompt, so leading `Break` only). `cli` calls them directly;
+  color comes from the resolver set in `initCommand` (`colorfn`, in `color.go`), so no helper takes the settings to
+  print. `-v` turns on golie's `ui.Verbose`, which writes to stderr what gitbin does on its own: the vendored mallet's
+  checks and installs (`golie/vendored`). The `"info"` color role still exists and is used as a `Table` column colorizer
+  (`list`, `remove`), but there is no `ui.Info` primitive — it was removed and this doc previously kept referencing it
+  after the fact.
 - **Names mode prints names and nothing else**: `--long-names` / `--short-names` (`list`, `outdated`, `find`) are output
-  for a script, so `print`, `printWarn` and `printPass` are silent under them (`namesOnly`, `table.go`) the way they are
-  under `-q`. An empty result is empty output — never `no packages installed`, which a script would have to recognise by
-  its wording (wut reads `gitbin list --long-names` this way). Errors still print.
+  for a script, so `ui.Out`, `ui.Warn` and `ui.Pass` are silent under them (`ui.SetNames`, set by the root command) the
+  way they are under `-q`, and `ui.Names` writes the names. An empty result is empty output — never `no packages
+  installed`, which a script would have to recognise by its wording (wut reads `gitbin list --long-names` this way).
+  Errors still print.
 - **Per-package info output is flat and self-describing**: every per-package info line — both the outcome lines
   (`already added`, `not installed`, `fixed at …`) and the report/progress lines (`%s: bin found [%s]`, `%s: font found
-  [%s]`, `%s: asset fetching [%s]…`) — uses plain `print` (uncolored, no prefix), with the package name inlined and the
+  [%s]`, `%s: asset fetching [%s]…`) — uses plain `ui.Out` (uncolored, no prefix), with the package name inlined and the
   subject bracketed. Every one of these follows the same `<subject> <verb> [<name>]` shape (`bin found`, `font found`,
   `asset fetching`) rather than leading with the verb, so a scan down the left edge groups by subject. An asset already
   present in the download cache prints **nothing** and is silently skipped straight to extraction — the absence of a
@@ -656,7 +657,7 @@ too. `promptConfirm` asks for the confirm's blank under `--yes`.
   (the common case: most requested assets are usually already cached), burying the few `asset fetching` lines that are
   actually worth watching. There is **no** decorated `›` "child" info level: those lines floated confusingly between
   `add`'s two gates (no clear parent to nest under), so the info level is a single flat top-level print with clear
-  wording. Only errors (`printFail`, `✗`) and summaries (`printPass`, `✓`) carry a mark, at any level.
+  wording. Only errors (`ui.Fail`, `✗`) and summaries (`ui.Pass`, `✓`) carry a mark, at any level.
 - Prompts: all of them — the `asset` selection/rename menus, the source pick — run their interaction inside a
   `ui.Prompt` closure (`ui.Confirm` brackets itself the same way) and render their header + numbered items via
   `ui.Menu(label, header, items)`. `Menu`'s `label` (a package name, threaded in by callers) prefixes the header

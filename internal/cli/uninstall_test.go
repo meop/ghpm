@@ -33,8 +33,8 @@ func writeManifest(t *testing.T, m *config.Manifest) {
 
 func TestRunUninstall_RemovesFromManifest(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	writeManifest(t, &config.Manifest{
 		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
@@ -59,8 +59,8 @@ func TestRunUninstall_RemovesFromManifest(t *testing.T) {
 
 func TestRunUninstall_KeepsRepoWhenOtherVersionExists(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	writeManifest(t, &config.Manifest{
 		Sources: map[string]string{"fzf": "github.com/junegunn/fzf"},
@@ -88,8 +88,8 @@ func TestRunUninstall_KeepsRepoWhenOtherVersionExists(t *testing.T) {
 
 func TestRunRemove_AggregateNotPerItem(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	writeManifest(t, &config.Manifest{
 		Sources: map[string]string{
@@ -126,8 +126,8 @@ func TestRunRemove_DryRunShowsGateTable(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0"}},
 	})
 
-	dryRun = true
-	defer func() { dryRun = false }()
+	setDryRun(true)
+	defer func() { setDryRun(false) }()
 
 	var buf bytes.Buffer
 	ui.SetOutput(&buf)
@@ -144,7 +144,7 @@ func TestRunRemove_DryRunShowsGateTable(t *testing.T) {
 	if strings.Contains(out, "uninstalled") {
 		t.Errorf("dry-run should bail before doing or reporting any work:\n%s", out)
 	}
-	if !strings.Contains(out, msgDryRun) {
+	if !strings.Contains(out, ui.PreviewMsg) {
 		t.Errorf("expected the dry-run closing message so a bare table isn't mistaken for a hang, got:\n%s", out)
 	}
 
@@ -163,8 +163,8 @@ func TestRunRemove_DryRunShowsGateTable(t *testing.T) {
 // beside it are still removed.
 func TestRunUninstall_RefusesGitbinItself(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 	writeManifest(t, &config.Manifest{
 		Sources:  map[string]string{"fzf": "github.com/junegunn/fzf"},
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0"}},

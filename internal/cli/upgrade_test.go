@@ -100,8 +100,8 @@ func TestRunUpgrade_OnlyGitbinIsAComponent(t *testing.T) {
 	ui.SetOutput(&buf)
 	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
 
-	dryRun = true
-	defer func() { dryRun = false }()
+	setDryRun(true)
+	defer func() { setDryRun(false) }()
 
 	if err := runUpgrade(cmdWithContext(), nil); err != nil {
 		t.Fatal(err)

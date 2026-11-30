@@ -84,7 +84,7 @@ func authInit(cmd *cobra.Command) (*cmdInit, error) {
 func runAuthLogin(cmd *cobra.Command, args []string) error {
 	host, err := authHost(args)
 	if err != nil {
-		printFail(nil, "%v", err)
+		ui.Fail("%v", err)
 		return errSilent
 	}
 	ci, err := authInit(cmd)
@@ -102,27 +102,27 @@ func runAuthLogin(cmd *cobra.Command, args []string) error {
 		tok, err = ui.ReadSecret(fmt.Sprintf("token for %s (paste it, then press enter): ", host))
 	}
 	if err != nil {
-		printFail(nil, "reading the token: %v", err)
+		ui.Fail("reading the token: %v", err)
 		return errSilent
 	}
 	tok = strings.TrimSpace(tok)
 	if tok == "" {
-		printFail(nil, "no token given")
+		ui.Fail("no token given")
 		return errSilent
 	}
 	prov, login, err := ci.router.Login(cmd.Context(), host, tok)
 	if err != nil {
-		printFail(nil, "%s did not take the token: %v", host, err)
+		ui.Fail("%s did not take the token: %v", host, err)
 		return errSilent
 	}
 	path, err := token.Save(host, tok)
 	if err != nil {
-		printFail(nil, "keeping the token: %v", err)
+		ui.Fail("keeping the token: %v", err)
 		return errSilent
 	}
-	printPass(nil, "logged in to %s (%s) as %s, the token kept in %s", host, prov, login, path)
+	ui.Pass("logged in to %s (%s) as %s, the token kept in %s", host, prov, login, path)
 	if _, src := token.Lookup(host, prov); src.FromEnv() {
-		printWarn(nil, "%s is set, and gitbin uses it before this token", src)
+		ui.Warn("%s is set, and gitbin uses it before this token", src)
 	}
 	return nil
 }
@@ -162,31 +162,31 @@ func runAuthStatus(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		host, err := authHost(args)
 		if err != nil {
-			printFail(nil, "%v", err)
+			ui.Fail("%v", err)
 			return errSilent
 		}
 		hosts = []string{host}
 	} else if hosts, err = ci.authHosts(); err != nil {
-		printFail(nil, "%v", err)
+		ui.Fail("%v", err)
 		return errSilent
 	}
 	failed := false
 	for _, host := range hosts {
 		tok, src := token.Lookup(host, ci.providerOf(host))
 		if tok == "" {
-			print("%s: no token, so requests are anonymous (`gitbin auth login %s` to keep one)", host, host)
+			ui.Out("%s: no token, so requests are anonymous (`gitbin auth login %s` to keep one)", host, host)
 			continue
 		}
 		prov, login, err := ci.router.Login(cmd.Context(), host, tok)
 		if err != nil {
-			printFail(nil, "%s: the token from %s: %v", host, src, err)
+			ui.Fail("%s: the token from %s: %v", host, src, err)
 			failed = true
 			continue
 		}
-		printPass(nil, "%s (%s): logged in as %s, with the token from %s", host, prov, login, src)
+		ui.Pass("%s (%s): logged in as %s, with the token from %s", host, prov, login, src)
 	}
 	if len(hosts) == 0 {
-		print("no token for any host, so requests are anonymous (`gitbin auth login [host]` to keep one)")
+		ui.Out("no token for any host, so requests are anonymous (`gitbin auth login [host]` to keep one)")
 	}
 	if failed {
 		return errSilent
@@ -197,7 +197,7 @@ func runAuthStatus(cmd *cobra.Command, args []string) error {
 func runAuthLogout(cmd *cobra.Command, args []string) error {
 	host, err := authHost(args)
 	if err != nil {
-		printFail(nil, "%v", err)
+		ui.Fail("%v", err)
 		return errSilent
 	}
 	ci, err := authInit(cmd)
@@ -206,16 +206,16 @@ func runAuthLogout(cmd *cobra.Command, args []string) error {
 	}
 	removed, err := token.Remove(host)
 	if err != nil {
-		printFail(nil, "%v", err)
+		ui.Fail("%v", err)
 		return errSilent
 	}
 	if removed {
-		printPass(nil, "logged out of %s: the token is removed", host)
+		ui.Pass("logged out of %s: the token is removed", host)
 	} else {
-		print("no token kept for %s, so nothing to remove", host)
+		ui.Out("no token kept for %s, so nothing to remove", host)
 	}
 	if _, src := token.Lookup(host, ci.providerOf(host)); src.FromEnv() {
-		printWarn(nil, "%s is still set, and gitbin uses it", src)
+		ui.Warn("%s is still set, and gitbin uses it", src)
 	}
 	return nil
 }

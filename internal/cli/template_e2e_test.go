@@ -226,7 +226,7 @@ func TestAdd_NeverBlocksOnAPrompt(t *testing.T) {
 	t.Cleanup(func() { _ = pw.Close() })
 	ui.SetInput(pr)
 	ui.SetNonInteractive(true)
-	yes = false
+	setYes(false)
 
 	file, body := toolArchive(t, "solo")
 	e.gh.AddRelease("org/solo", fakegh.Release{Tag: "v1.0.0", Assets: []fakegh.Asset{{Name: file, Body: body}}})
@@ -251,7 +251,7 @@ func TestAdd_NeverBlocksOnAPrompt(t *testing.T) {
 		t.Errorf("with no --yes, the confirm is declined and says so:\n%s", e.out)
 	}
 
-	yes = true
+	setYes(true)
 	e.out.Reset()
 	run("org/solo", "org/twin")
 	if !installed(t, "solo") {

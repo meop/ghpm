@@ -64,8 +64,8 @@ func TestRunAdd_RecordsAProbedHostOnceInstalled(t *testing.T) {
 	e.gh.Host("ghe2.example.com").AddRelease("org/tool", fakegh.Release{Tag: "v1.0.0", Assets: []fakegh.Asset{{Name: file, Body: body}}})
 	otherFile, otherBody := toolArchive(t, "other")
 	e.gh.AddRelease("org/other", fakegh.Release{Tag: "v1.0.0", Assets: []fakegh.Asset{{Name: otherFile, Body: otherBody}}})
-	yes = true
-	t.Cleanup(func() { yes = false })
+	setYes(true)
+	t.Cleanup(func() { setYes(false) })
 	ui.SetInput(strings.NewReader(strings.Repeat("\n", 20)))
 
 	if err := runAdd(cmdWithContext(), []string{"ghe2.example.com/org/tool"}); err != nil {

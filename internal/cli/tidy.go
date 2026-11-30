@@ -16,6 +16,7 @@ import (
 	"github.com/meop/gitbin/internal/shim"
 	"github.com/meop/gitbin/internal/store"
 	"github.com/meop/golie/tidy"
+	"github.com/meop/golie/ui"
 )
 
 func newTidyCmd() *cobra.Command {
@@ -42,38 +43,38 @@ func runTidy(cmd *cobra.Command, args []string) error {
 	all, _ := cmd.Flags().GetBool("all")
 	releaseDir, err := store.ReleaseBaseDir()
 	if err != nil {
-		printFail(cfg, "%v", err)
+		ui.Fail("%v", err)
 		return errSilent
 	}
 
 	if all {
 		if dryRun {
-			print("remove all cached assets in %s", releaseDir)
+			ui.Out("remove all cached assets in %s", releaseDir)
 		} else {
-			if !promptConfirm("remove all download(s)") {
+			if !ui.Confirm("remove all download(s)") {
 				return nil
 			}
 			if err := os.RemoveAll(releaseDir); err != nil {
-				printFail(cfg, "%v", err)
+				ui.Fail("%v", err)
 				return errSilent
 			}
-			printPass(cfg, "removed all cached assets")
+			ui.Pass("removed all cached assets")
 			_ = os.MkdirAll(releaseDir, 0755)
 		}
 		return nil
 	}
 
 	tidied := []bool{
-		cleanBrokenInstalls(cfg, manifest, releaseDir),
-		cleanOrphanedBinShims(cfg, manifest),
-		cleanOrphanedFonts(cfg, manifest, releaseDir),
-		cleanOrphanedExtracts(cfg, manifest),
-		cleanOrphanedReleases(cfg, releaseDir, manifest),
-		cleanOrphanedHosts(cfg, manifest, ci.registry),
+		cleanBrokenInstalls(manifest, releaseDir),
+		cleanOrphanedBinShims(manifest),
+		cleanOrphanedFonts(manifest, releaseDir),
+		cleanOrphanedExtracts(manifest),
+		cleanOrphanedReleases(releaseDir, manifest),
+		cleanOrphanedHosts(manifest, ci.registry),
 		cleanStaleHTTPCache(cfg),
 	}
 	if !slices.Contains(tidied, true) {
-		print("nothing to tidy")
+		ui.Out("nothing to tidy")
 	}
 	return nil
 }
@@ -83,14 +84,6 @@ func pruneExtract(path, pkgsDir string) error { return tidy.PruneExtract(path, p
 
 func pruneDownloadVersion(releaseDir, src, version string) {
 	tidy.PruneDownloadVersion(releaseDir, src, version)
-}
-
-// dryRunBail prints the shared dry-run closing message and returns true (the
-// "there was something to report" signal every tidy clean* function returns).
-func dryRunBail() bool {
-	sep()
-	print(msgDryRun)
-	return true
 }
 
 // tidyDirs is the part of ~/.gitbin golie's tidy looks at.
@@ -105,7 +98,7 @@ func tidyDirs() (tidy.Dirs, error) {
 // cleanBrokenInstalls removes manifest entries whose shim or extract is missing,
 // and trims BinNames for entries where only some shims are missing. What is
 // broken and how it is removed are golie's (tidy.FindBroken, tidy.RemoveBroken).
-func cleanBrokenInstalls(cfg *config.Settings, manifest *config.Manifest, releaseDir string) bool {
+func cleanBrokenInstalls(manifest *config.Manifest, releaseDir string) bool {
 	dirs, err := tidyDirs()
 	if err != nil {
 		return false
@@ -121,13 +114,7 @@ func cleanBrokenInstalls(cfg *config.Settings, manifest *config.Manifest, releas
 	for i, it := range items {
 		rows[i] = []string{it.Key, it.Issue}
 	}
-	printTable([]string{"name", "issue"}, rows, nil)
-
-	if dryRun {
-		return dryRunBail()
-	}
-
-	if !promptConfirm(fmt.Sprintf("remove %d broken install(s)", len(items))) {
+	if !ui.Gate([]string{"name", "issue"}, rows, nil, fmt.Sprintf("remove %d broken install(s)", len(items))) {
 		return true
 	}
 
@@ -139,24 +126,24 @@ func cleanBrokenInstalls(cfg *config.Settings, manifest *config.Manifest, releas
 		// not scan for untracked files at all.
 		changed, stuck := tidy.RemoveBroken(manifest, it, dirs)
 		for _, st := range stuck {
-			printFail(cfg, "%s: could not remove shim: %v", filepath.Base(st.Path), st.Err)
+			ui.Fail("%s: could not remove shim: %v", filepath.Base(st.Path), st.Err)
 		}
 		manifestTouched = manifestTouched || changed
 	}
 
 	if manifestTouched {
-		if err := saveManifest(cfg, manifest); err != nil {
+		if err := saveManifest(manifest); err != nil {
 			return true
 		}
 	}
-	printPass(cfg, "removed %d broken install(s)", len(items))
+	ui.Pass("removed %d broken install(s)", len(items))
 	return true
 }
 
 // cleanOrphanedFonts removes manifest font entries that are not (fully) installed in the
 // user font directory or registry. Because the font is tracked in the manifest, gitbin owns it
 // and may also clean up any partial remnants (file or registry entry) left behind.
-func cleanOrphanedFonts(cfg *config.Settings, manifest *config.Manifest, releaseDir string) bool {
+func cleanOrphanedFonts(manifest *config.Manifest, releaseDir string) bool {
 	fontsDir, err := userFontDir()
 	if err != nil {
 		return false
@@ -201,20 +188,14 @@ func cleanOrphanedFonts(cfg *config.Settings, manifest *config.Manifest, release
 	for i, it := range items {
 		fontRows[i] = it.tableRow
 	}
-	printTable([]string{"package", "font"}, fontRows, nil)
-
-	if dryRun {
-		return dryRunBail()
-	}
-
-	if !promptConfirm(fmt.Sprintf("remove %d orphaned font(s)", len(items))) {
+	if !ui.Gate([]string{"package", "font"}, fontRows, nil, fmt.Sprintf("remove %d orphaned font(s)", len(items))) {
 		return true
 	}
 
 	manifestTouched := false
 	for _, it := range items {
 		if err := os.Remove(filepath.Join(fontsDir, it.fontFile)); err != nil && !os.IsNotExist(err) {
-			printFail(cfg, "%s: could not remove font: %v", it.fontFile, err)
+			ui.Fail("%s: could not remove font: %v", it.fontFile, err)
 			continue
 		}
 		unregisterFont(it.fontFile)
@@ -237,16 +218,16 @@ func cleanOrphanedFonts(cfg *config.Settings, manifest *config.Manifest, release
 	}
 
 	if manifestTouched {
-		if err := saveManifest(cfg, manifest); err != nil {
+		if err := saveManifest(manifest); err != nil {
 			return true
 		}
 	}
-	printPass(cfg, "removed %d orphaned font(s)", len(items))
+	ui.Pass("removed %d orphaned font(s)", len(items))
 	return true
 }
 
 // cleanOrphanedBinShims removes files in bin/ that have no corresponding manifest entry.
-func cleanOrphanedBinShims(cfg *config.Settings, manifest *config.Manifest) bool {
+func cleanOrphanedBinShims(manifest *config.Manifest) bool {
 	binDir, err := store.BinDir()
 	if err != nil {
 		return false
@@ -263,26 +244,20 @@ func cleanOrphanedBinShims(cfg *config.Settings, manifest *config.Manifest) bool
 		return false
 	}
 
-	printTable([]string{"name"}, binRows, nil)
-
-	if dryRun {
-		return dryRunBail()
-	}
-
-	if !promptConfirm(fmt.Sprintf("remove %d orphaned bin(s)", len(paths))) {
+	if !ui.Gate([]string{"name"}, binRows, nil, fmt.Sprintf("remove %d orphaned bin(s)", len(paths))) {
 		return true
 	}
 
 	removed := 0
 	for _, p := range paths {
 		if err := os.Remove(p); err != nil {
-			printFail(cfg, "%s: %v", p, err)
+			ui.Fail("%s: %v", p, err)
 			continue
 		}
 		removed++
 	}
 	if removed > 0 {
-		printPass(cfg, "removed %d orphaned bin(s)", removed)
+		ui.Pass("removed %d orphaned bin(s)", removed)
 	}
 	return true
 }
@@ -296,7 +271,7 @@ func orphanState(o tidy.OrphanExtract) string {
 }
 
 // cleanOrphanedExtracts removes extract dirs no manifest entry names, and what an op left staged or aside.
-func cleanOrphanedExtracts(cfg *config.Settings, manifest *config.Manifest) bool {
+func cleanOrphanedExtracts(manifest *config.Manifest) bool {
 	pkgsDir, err := store.ExtractsDir()
 	if err != nil {
 		return false
@@ -313,26 +288,20 @@ func cleanOrphanedExtracts(cfg *config.Settings, manifest *config.Manifest) bool
 		return false
 	}
 
-	printTable([]string{"name", "state"}, extRows, nil)
-
-	if dryRun {
-		return dryRunBail()
-	}
-
-	if !promptConfirm(fmt.Sprintf("remove %d orphaned extract(s)", len(paths))) {
+	if !ui.Gate([]string{"name", "state"}, extRows, nil, fmt.Sprintf("remove %d orphaned extract(s)", len(paths))) {
 		return true
 	}
 
 	removed := 0
 	for _, p := range paths {
 		if err := pruneExtract(p, pkgsDir); err != nil {
-			printFail(cfg, "%s: %v", p, err)
+			ui.Fail("%s: %v", p, err)
 			continue
 		}
 		removed++
 	}
 	if removed > 0 {
-		printPass(cfg, "removed %d orphaned extract(s)", removed)
+		ui.Pass("removed %d orphaned extract(s)", removed)
 	}
 	return true
 }
@@ -341,7 +310,7 @@ func cleanOrphanedExtracts(cfg *config.Settings, manifest *config.Manifest) bool
 // github.com/owner/repo.
 const sourceDepth = 3
 
-func cleanOrphanedReleases(cfg *config.Settings, releaseDir string, manifest *config.Manifest) bool {
+func cleanOrphanedReleases(releaseDir string, manifest *config.Manifest) bool {
 	var toRemove []string
 	var dlRows [][]string
 	for _, o := range tidy.FindOrphanDownloads(manifest, releaseDir, sourceDepth) {
@@ -353,27 +322,21 @@ func cleanOrphanedReleases(cfg *config.Settings, releaseDir string, manifest *co
 		return false
 	}
 
-	printTable([]string{"package", "version", "file"}, dlRows, nil)
-
-	if dryRun {
-		return dryRunBail()
-	}
-
-	if !promptConfirm(fmt.Sprintf("remove %d orphaned download(s)", len(toRemove))) {
+	if !ui.Gate([]string{"package", "version", "file"}, dlRows, nil, fmt.Sprintf("remove %d orphaned download(s)", len(toRemove))) {
 		return true
 	}
 
 	removed := 0
 	for _, p := range toRemove {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			printFail(cfg, "%s: %v", p, err)
+			ui.Fail("%s: %v", p, err)
 			continue
 		}
 		removed++
 	}
 	tidy.PruneEmptyDirs(releaseDir)
 	if removed > 0 {
-		printPass(cfg, "removed %d orphaned download(s)", removed)
+		ui.Pass("removed %d orphaned download(s)", removed)
 	}
 	return true
 }
@@ -382,7 +345,7 @@ func cleanOrphanedReleases(cfg *config.Settings, releaseDir string, manifest *co
 // is on any more, and those the registry now states: a host's provider is only
 // kept for installs that need it, and where nothing else says it. Which hosts
 // no install is on is golie's (tidy.FindOrphanHosts, tidy.PruneOrphanHosts).
-func cleanOrphanedHosts(cfg *config.Settings, manifest *config.Manifest, reg config.Registry) bool {
+func cleanOrphanedHosts(manifest *config.Manifest, reg config.Registry) bool {
 	hosts := tidy.FindOrphanHosts(manifest)
 	for host := range manifest.Hosts {
 		if _, stated := reg.Hosts[host]; stated && !slices.Contains(hosts, host) {
@@ -397,22 +360,16 @@ func cleanOrphanedHosts(cfg *config.Settings, manifest *config.Manifest, reg con
 	for i, h := range hosts {
 		rows[i] = []string{h, manifest.Hosts[h].Provider}
 	}
-	printTable([]string{"host", "provider"}, rows, nil)
-
-	if dryRun {
-		return dryRunBail()
-	}
-
-	if !promptConfirm(fmt.Sprintf("remove %d unused host(s)", len(hosts))) {
+	if !ui.Gate([]string{"host", "provider"}, rows, nil, fmt.Sprintf("remove %d unused host(s)", len(hosts))) {
 		return true
 	}
 	for _, h := range hosts {
 		delete(manifest.Hosts, h)
 	}
-	if err := saveManifest(cfg, manifest); err != nil {
+	if err := saveManifest(manifest); err != nil {
 		return true
 	}
-	printPass(cfg, "removed %d unused host(s)", len(hosts))
+	ui.Pass("removed %d unused host(s)", len(hosts))
 	return true
 }
 
@@ -448,27 +405,21 @@ func cleanStaleHTTPCache(cfg *config.Settings) bool {
 		return false
 	}
 
-	printTable([]string{"cached api answer"}, [][]string{{fmt.Sprintf("%d older than %s", len(paths), cfg.CacheTTL)}}, nil)
-
-	if dryRun {
-		return dryRunBail()
-	}
-
-	if !promptConfirm(fmt.Sprintf("remove %d stale api answer(s)", len(paths))) {
+	if !ui.Gate([]string{"cached api answer"}, [][]string{{fmt.Sprintf("%d older than %s", len(paths), cfg.CacheTTL)}}, nil, fmt.Sprintf("remove %d stale api answer(s)", len(paths))) {
 		return true
 	}
 
 	removed := 0
 	for _, p := range paths {
 		if err := os.Remove(p); err != nil {
-			printFail(cfg, "%s: %v", p, err)
+			ui.Fail("%s: %v", p, err)
 			continue
 		}
 		removed++
 	}
 	tidy.PruneEmptyDirs(cacheDir)
 	if removed > 0 {
-		printPass(cfg, "removed %d stale api answer(s)", removed)
+		ui.Pass("removed %d stale api answer(s)", removed)
 	}
 	return true
 }

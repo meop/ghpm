@@ -299,116 +299,6 @@ func TestInitCommand_SkipHashCheck_PropagatesFromSettings(t *testing.T) {
 	}
 }
 
-// TestPrintFailedTable is the regression test for a real report: a run that
-// hit errors on two packages (pwsh and deno, both busy/locked at the time)
-// still ended with just "✓ installed N package(s)" and nothing else — the
-// earlier inline ✗ lines naming why had scrolled out of view by then, so the
-// summary alone looked like a clean success and finding the reason meant
-// scrolling back up. printFailedTable is the shared closing block every
-// mutating command now calls: a table of name + reason, right next to the
-// success tally, so the reason is still on screen when the run ends — no
-// scrolling required. It runs *alongside* the inline per-failure printFail
-// (a typical build-tool pattern: report as it happens, then summarize at the
-// end), not instead of it — the two aren't the close-proximity duplication
-// this app avoids elsewhere, since they're usually screens apart.
-func TestPrintFailedTable(t *testing.T) {
-	t.Run("no items, no output at all", func(t *testing.T) {
-		var buf bytes.Buffer
-		ui.SetOutput(&buf)
-		t.Cleanup(func() { ui.SetOutput(os.Stdout) })
-
-		printFailedTable(nil, "package", nil, nil)
-
-		if got := buf.String(); got != "" {
-			t.Errorf("got %q, want empty output", got)
-		}
-	})
-
-	t.Run("renders a name/reason table, sorted by name", func(t *testing.T) {
-		var buf bytes.Buffer
-		ui.SetOutput(&buf)
-		t.Cleanup(func() { ui.SetOutput(os.Stdout) })
-
-		printFailedTable(nil, "package", []failedItem{
-			{name: "pwsh", reason: "resource busy"},
-			{name: "deno", reason: "file locked"},
-		}, nil)
-
-		out := buf.String()
-		if !strings.Contains(out, "✗ 2 package(s) failed") {
-			t.Errorf("expected a failed-count header, got:\n%s", out)
-		}
-		if !strings.Contains(out, "name") || !strings.Contains(out, "reason") {
-			t.Errorf("expected a name/reason table, got:\n%s", out)
-		}
-		if !strings.Contains(out, "deno") || !strings.Contains(out, "file locked") {
-			t.Errorf("expected deno's reason in the table, got:\n%s", out)
-		}
-		if !strings.Contains(out, "pwsh") || !strings.Contains(out, "resource busy") {
-			t.Errorf("expected pwsh's reason in the table, got:\n%s", out)
-		}
-		if strings.Index(out, "deno") > strings.Index(out, "pwsh") {
-			t.Errorf("expected rows sorted by name (deno before pwsh), got:\n%s", out)
-		}
-	})
-
-	t.Run("blank line before when something already printed", func(t *testing.T) {
-		var buf bytes.Buffer
-		ui.SetOutput(&buf)
-		t.Cleanup(func() { ui.SetOutput(os.Stdout) })
-
-		printPass(nil, "installed 1 package(s)")
-		printFailedTable(nil, "package", []failedItem{{name: "deno", reason: "file locked"}}, nil)
-
-		out := buf.String()
-		if !strings.Contains(out, "package(s)\n\n✗ 1 package(s) failed") {
-			t.Errorf("expected a blank line separating the two sections, got:\n%s", out)
-		}
-	})
-
-	t.Run("no leading blank when it's the first thing printed", func(t *testing.T) {
-		var buf bytes.Buffer
-		ui.SetOutput(&buf)
-		t.Cleanup(func() { ui.SetOutput(os.Stdout) })
-
-		printFailedTable(nil, "package", []failedItem{{name: "deno", reason: "file locked"}}, nil)
-
-		out := buf.String()
-		if strings.HasPrefix(out, "\n") {
-			t.Errorf("got %q, unexpected leading blank line on the very first output", out)
-		}
-	})
-
-	t.Run("no blank of its own after it: the next step asks for one", func(t *testing.T) {
-		var buf bytes.Buffer
-		ui.SetOutput(&buf)
-		t.Cleanup(func() { ui.SetOutput(os.Stdout) })
-
-		printFailedTable(nil, "package", []failedItem{{name: "deno", reason: "file locked"}}, nil)
-		print("same step")
-		sep()
-		print("next step")
-
-		out := buf.String()
-		if !strings.HasSuffix(out, "file locked\nsame step\n\nnext step\n") {
-			t.Errorf("got %q, want no blank after the table, and the next step's own before it", out)
-		}
-	})
-
-	t.Run("no trailing blank when it's the last thing printed", func(t *testing.T) {
-		var buf bytes.Buffer
-		ui.SetOutput(&buf)
-		t.Cleanup(func() { ui.SetOutput(os.Stdout) })
-
-		printFailedTable(nil, "package", []failedItem{{name: "deno", reason: "file locked"}}, nil)
-
-		out := buf.String()
-		if strings.HasSuffix(out, "\n\n") {
-			t.Errorf("got %q, unexpected trailing blank line", out)
-		}
-	})
-}
-
 func TestInitCommand_WithDirs(t *testing.T) {
 	withHome(t)
 	writeSettings(t, &config.Settings{})
@@ -554,8 +444,8 @@ func TestSelectAndNameBins_YesStillAsksWhichExecutables(t *testing.T) {
 	ui.SetOutput(&buf)
 	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
 	ui.SetNonInteractive(false)
-	yes = true
-	t.Cleanup(func() { yes = false })
+	setYes(true)
+	t.Cleanup(func() { setYes(false) })
 	ui.SetInput(strings.NewReader("2\n\n\n"))
 
 	bins := []asset.BinCandidate{{BinName: "uv"}, {BinName: "uvx"}, {BinName: "other"}}
@@ -569,15 +459,22 @@ func TestSelectAndNameBins_YesStillAsksWhichExecutables(t *testing.T) {
 }
 
 // failures come in the order the packages were typed, a pinned key by its package
-func TestArgRank_KeepsTypedOrder(t *testing.T) {
-	args := []string{"yq", "codex", "jq@1.7"}
-	items := []failedItem{{name: "codex"}, {name: "jq@1.7"}, {name: "yq"}, {name: "other"}}
-	slices.SortStableFunc(items, func(a, b failedItem) int { return argRank(args, a.name) - argRank(args, b.name) })
+func TestFailures_KeepTypedOrder(t *testing.T) {
+	var buf bytes.Buffer
+	ui.SetOutput(&buf)
+	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
+
+	args := []string{"yq", "codex", "jq"}
+	items := []ui.Failure{{Name: "codex"}, {Name: "jq@1.7"}, {Name: "yq"}, {Name: "other"}}
+	ui.Failures("package", items, args, pkgOf)
+
 	var got []string
-	for _, it := range items {
-		got = append(got, it.name)
+	for _, line := range strings.Split(buf.String(), "\n")[4:] {
+		if f := strings.Fields(line); len(f) > 0 {
+			got = append(got, f[0])
+		}
 	}
 	if want := []string{"yq", "codex", "jq@1.7", "other"}; !slices.Equal(got, want) {
-		t.Errorf("got %v, want %v", got, want)
+		t.Errorf("got %v, want %v\n%s", got, want, buf.String())
 	}
 }

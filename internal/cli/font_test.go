@@ -117,8 +117,8 @@ func TestStaleFontPaths_AllRemovedWhenNoneReinstalled(t *testing.T) {
 func TestCleanOrphanedFonts_FontMissing(t *testing.T) {
 	home := withHome(t)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".xdg"))
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	pkgsDir, err := store.ExtractsDir()
 	if err != nil {
@@ -137,7 +137,7 @@ func TestCleanOrphanedFonts_FontMissing(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"nerd-fonts": fontPkg("Hack.zip", map[string]string{"hack": "Hack/Hack-Regular.ttf"})},
 	}
 
-	if cleaned := cleanOrphanedFonts(nil, manifest, downloadDir); !cleaned {
+	if cleaned := cleanOrphanedFonts(manifest, downloadDir); !cleaned {
 		t.Error("expected orphaned font to be detected")
 	}
 	if _, ok := manifest.Extracts["nerd-fonts"]; ok {
@@ -158,8 +158,8 @@ func TestCleanOrphanedFonts_Healthy(t *testing.T) {
 		t.Fatal(err)
 	}
 	makeFontFile(t, fontsDir, "Hack-Regular.ttf")
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	downloadDir, err := store.ReleaseBaseDir()
 	if err != nil {
@@ -171,7 +171,7 @@ func TestCleanOrphanedFonts_Healthy(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"nerd-fonts": fontPkg("Hack.zip", map[string]string{"hack": "Hack/Hack-Regular.ttf"})},
 	}
 
-	if cleaned := cleanOrphanedFonts(nil, manifest, downloadDir); cleaned {
+	if cleaned := cleanOrphanedFonts(manifest, downloadDir); cleaned {
 		t.Error("installed font should not be flagged as orphaned")
 	}
 	if _, ok := manifest.Extracts["nerd-fonts"]; !ok {
@@ -181,8 +181,8 @@ func TestCleanOrphanedFonts_Healthy(t *testing.T) {
 
 func TestCleanBrokenInstalls_FontOnly_ExtractPresent(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	pkgsDir, err := store.ExtractsDir()
 	if err != nil {
@@ -201,7 +201,7 @@ func TestCleanBrokenInstalls_FontOnly_ExtractPresent(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"nerd-fonts": fontPkg("Hack.zip", map[string]string{"hack": "Hack/Hack-Regular.ttf"})},
 	}
 
-	if cleaned := cleanBrokenInstalls(nil, manifest, downloadDir); cleaned {
+	if cleaned := cleanBrokenInstalls(manifest, downloadDir); cleaned {
 		t.Error("font-only package with extract present should not be flagged")
 	}
 	if _, ok := manifest.Extracts["nerd-fonts"]; !ok {
@@ -211,8 +211,8 @@ func TestCleanBrokenInstalls_FontOnly_ExtractPresent(t *testing.T) {
 
 func TestCleanBrokenInstalls_FontOnly_ExtractMissing(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	downloadDir, err := store.ReleaseBaseDir()
 	if err != nil {
@@ -224,7 +224,7 @@ func TestCleanBrokenInstalls_FontOnly_ExtractMissing(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"nerd-fonts": fontPkg("Hack.zip", map[string]string{"hack": "Hack/Hack-Regular.ttf"})},
 	}
 
-	if cleaned := cleanBrokenInstalls(nil, manifest, downloadDir); !cleaned {
+	if cleaned := cleanBrokenInstalls(manifest, downloadDir); !cleaned {
 		t.Error("expected broken install to be detected when extract is missing")
 	}
 	if _, ok := manifest.Extracts["nerd-fonts"]; ok {

@@ -7,6 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meop/golie/ui"
+
 	"github.com/meop/gitbin/internal/asset"
 	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/parallel"
@@ -58,14 +60,14 @@ func runDownload(cmd *cobra.Command, args []string) error {
 
 	tasks := make([]parallel.Task[resolved], 0, len(args))
 	var hadErrors bool
-	var failedItems []failedItem
+	var failedItems []ui.Failure
 	for _, arg := range args {
 		name, ver, pinned := config.ParseVersionSuffix(arg)
 		pick, err := chooseSource(ctx, ci, name, ver)
 		if err != nil {
-			printFail(cfg, "%s: %v", name, err)
+			ui.Fail("%s: %v", name, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: name, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: name, Reason: err.Error()})
 			continue
 		}
 		name, source := pick.name, pick.source
@@ -91,16 +93,16 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	var pending []resolved
 	for _, res := range parallel.Run(cmd.Context(), tasks, cfg.NumParallel) {
 		if res.Err != nil {
-			printFail(cfg, "%s: %v", res.Name, res.Err)
+			ui.Fail("%s: %v", res.Name, res.Err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: res.Name, reason: res.Err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: res.Name, Reason: res.Err.Error()})
 			continue
 		}
 		pending = append(pending, res.Value)
 	}
 	if len(pending) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "asset", failedItems, args)
+			ui.Failures("asset", failedItems, args, pkgOf)
 			return errSilent
 		}
 		return nil
@@ -113,7 +115,7 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	for _, p := range pending {
 		introRows = append(introRows, []string{p.job.name, config.NormalizeVersion(p.job.release.TagName), p.job.source})
 	}
-	if !gate([]string{"name", "version", "source"}, introRows, []func(string) string{nil, colorfn(cfg, "new"), nil}, fmt.Sprintf("download %d asset(s)", len(pending))) {
+	if !ui.Gate([]string{"name", "version", "source"}, introRows, []func(string) string{nil, colorfn(cfg, "new"), nil}, fmt.Sprintf("download %d asset(s)", len(pending))) {
 		return nil
 	}
 
@@ -126,17 +128,17 @@ func runDownload(cmd *cobra.Command, args []string) error {
 			continue
 		}
 		if err != nil {
-			printFail(cfg, "%s: %v", p.job.name, err)
+			ui.Fail("%s: %v", p.job.name, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: p.job.name, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: p.job.name, Reason: err.Error()})
 			continue
 		}
 		job := p.job
 		checked, err := withChecksums(ctx, client, job.source, job.release, []provider.Asset{chosen})
 		if err != nil {
-			printFail(cfg, "%s: %v", p.job.name, err)
+			ui.Fail("%s: %v", p.job.name, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: p.job.name, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: p.job.name, Reason: err.Error()})
 			continue
 		}
 		job.chosen = checked[0]
@@ -144,7 +146,7 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	}
 	if len(ready) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "asset", failedItems, args)
+			ui.Failures("asset", failedItems, args, pkgOf)
 			return errSilent
 		}
 		return nil
@@ -163,9 +165,9 @@ func runDownload(cmd *cobra.Command, args []string) error {
 			var err error
 			dest, err = dirs.ReleaseDir(r.source, r.release.TagName)
 			if err != nil {
-				printFail(cfg, "%s: %v", r.name, err)
+				ui.Fail("%s: %v", r.name, err)
 				hadErrors = true
-				failedItems = append(failedItems, failedItem{name: r.name, reason: err.Error()})
+				failedItems = append(failedItems, ui.Failure{Name: r.name, Reason: err.Error()})
 				continue
 			}
 		}
@@ -183,23 +185,23 @@ func runDownload(cmd *cobra.Command, args []string) error {
 			continue
 		}
 		if err, failed := downloadErrs[i]; failed {
-			printFail(cfg, "%s: %v", r.name, err)
+			ui.Fail("%s: %v", r.name, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: r.name, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: r.name, Reason: err.Error()})
 			continue
 		}
 		if err := verifyAssetDigest(r.chosen.Digest, filepath.Join(dests[i], r.chosen.Name)); err != nil {
-			printFail(cfg, "%s: %v", r.name, err)
+			ui.Fail("%s: %v", r.name, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: r.name, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: r.name, Reason: err.Error()})
 			continue
 		}
 		successCount++
 	}
 	if successCount > 0 {
-		printPass(cfg, "downloaded %d asset(s)", successCount)
+		ui.Pass("downloaded %d asset(s)", successCount)
 	}
-	printFailedTable(cfg, "asset", failedItems, args)
+	ui.Failures("asset", failedItems, args, pkgOf)
 
 	if hadErrors {
 		return errSilent

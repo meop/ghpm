@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 
+	"github.com/meop/golie/ui"
 	"github.com/meop/golie/vendored"
 	"github.com/meop/golie/wedge"
 
@@ -48,7 +49,7 @@ func wedgeRelease() (string, vendored.Release, error) {
 // fetching says the thing label names is fetching path, as any other asset
 // fetch is said
 func fetching(label string) func(path string) {
-	return func(path string) { print("%s: asset fetching [%s]...", label, path) }
+	return func(path string) { ui.Out("%s: asset fetching [%s]...", label, path) }
 }
 
 // fetchingVendored is fetching for a vendored tool, under golie's label for it

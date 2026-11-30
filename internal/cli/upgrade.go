@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/meop/golie/sig"
+	"github.com/meop/golie/ui"
 	"github.com/meop/golie/upgrade"
 
 	"github.com/meop/gitbin/internal/config"
@@ -61,8 +62,8 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 	cfg := ci.cfg
 
 	failed := func(err error) error {
-		printFail(cfg, "%s: %v", binGitbin, err)
-		printFailedTable(cfg, "component", []failedItem{{name: binGitbin, reason: err.Error()}}, nil)
+		ui.Fail("%s: %v", binGitbin, err)
+		ui.Failures("component", []ui.Failure{{Name: binGitbin, Reason: err.Error()}}, nil, nil)
 		return errSilent
 	}
 
@@ -74,7 +75,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 	}
 	if err := self.Check(); err != nil {
 		if elsewhere, ok := errors.AsType[*upgrade.NotSelfInstalledError](err); ok {
-			printFail(cfg, msgCannotUpgradeItself, binGitbin, elsewhere.Running)
+			ui.Fail(msgCannotUpgradeItself, binGitbin, elsewhere.Running)
 			return errSilent
 		}
 		return failed(err)
@@ -85,12 +86,12 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 		return failed(err)
 	}
 	if strings.TrimPrefix(tag, "v") == strings.TrimPrefix(version, "v") {
-		print(msgGitbinUpToDate)
+		ui.Out(msgGitbinUpToDate)
 		return nil
 	}
 	latest := config.NormalizeVersion(tag)
 
-	if !gate(
+	if !ui.Gate(
 		[]string{"name", "version", "update"},
 		[][]string{{binGitbin, version, latest}},
 		[]func(string) string{nil, colorfn(cfg, "old"), colorfn(cfg, "new")},
@@ -99,11 +100,11 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	fetching := func(asset string) { print("%s: asset fetching [%s]...", binGitbin, asset) }
+	fetching := func(asset string) { ui.Out("%s: asset fetching [%s]...", binGitbin, asset) }
 	if err := self.Install(ctx, tag, fetching); err != nil {
 		return failed(err)
 	}
-	printPass(cfg, "upgraded %s to %s", binGitbin, latest)
+	ui.Pass("upgraded %s to %s", binGitbin, latest)
 	return nil
 }
 

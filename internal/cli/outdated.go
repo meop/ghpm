@@ -6,6 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meop/golie/ui"
+
 	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/provider"
 )
@@ -42,13 +44,13 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 
 	matched := findExtracts(manifest.Extracts, args, ci.registry)
 	if len(args) > 0 && len(matched) == 0 {
-		print(msgNoMatch)
+		ui.Out(msgNoMatch)
 		return nil
 	}
 
 	items := buildBatchItems(matched, manifest.Sources, ci.registry)
 	if len(items) == 0 {
-		print(msgAllUpToDate)
+		ui.Out(msgAllUpToDate)
 		return nil
 	}
 
@@ -65,10 +67,10 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 			if provider.IsRateLimited(res.Err) {
 				rateLimited = true
 				skipped++
-				printRateLimited(cfg, res.Key)
+				printRateLimited(res.Key)
 				continue
 			}
-			printFail(cfg, "%s: %v", res.Key, res.Err)
+			ui.Fail("%s: %v", res.Key, res.Err)
 			hadErrors = true
 			continue
 		}
@@ -88,12 +90,12 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 	}
 
 	if rateLimited {
-		printRateLimitSummary(cfg, checked, len(items), skipped)
+		printRateLimitSummary(checked, len(items), skipped)
 	}
 
 	if len(outdated) == 0 {
 		if !rateLimited {
-			print(msgAllUpToDate)
+			ui.Out(msgAllUpToDate)
 		}
 		if hadErrors {
 			return errSilent
@@ -109,7 +111,8 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 	for i, o := range outdated {
 		keys[i] = o.key
 	}
-	if printNameList(keys) {
+	if ui.NamesOnly() {
+		ui.Names(keys)
 		if hadErrors {
 			return errSilent
 		}
@@ -122,7 +125,7 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 		tableRows = appendEntryRows(tableRows, prefix, o.pkg)
 	}
 	colors := []func(string) string{nil, colorfn(cfg, "old"), colorfn(cfg, "new"), nil, nil, nil, nil}
-	printTable([]string{"name", "version", "update", "pin", "source", "type", "target"}, tableRows, colors)
+	ui.Table([]string{"name", "version", "update", "pin", "source", "type", "target"}, tableRows, colors)
 
 	if hadErrors {
 		return errSilent

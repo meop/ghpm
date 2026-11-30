@@ -8,8 +8,8 @@ import (
 	"github.com/meop/golie/layout"
 	"github.com/meop/golie/pointer"
 	"github.com/meop/golie/tidy"
+	"github.com/meop/golie/ui"
 
-	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/shim"
 )
 
@@ -54,13 +54,13 @@ func installVersion(jrn *journal, ex extractResult, version string) (string, err
 // prune clears a key's dir of all but its version file and that version,
 // once the manifest no longer needs them, and says what would not go. A version
 // a running program was started from is kept, which is not a failure.
-func prune(cfg *config.Settings, name, keyDir string) {
+func prune(name, keyDir string) {
 	for _, st := range tidy.PruneInstall(keyDir) {
 		if inUse, ok := errors.AsType[tidy.InUse](st.Err); ok {
-			print("%s: kept %s, which %s runs from: tidy removes it once that stops", name, filepath.Base(st.Path), filepath.Base(inUse.Program))
+			ui.Out("%s: kept %s, which %s runs from: tidy removes it once that stops", name, filepath.Base(st.Path), filepath.Base(inUse.Program))
 			continue
 		}
-		printWarn(cfg, "%s: could not remove %s, left for tidy: %v", name, filepath.Base(st.Path), st.Err)
+		ui.Warn("%s: could not remove %s, left for tidy: %v", name, filepath.Base(st.Path), st.Err)
 	}
 }
 

@@ -6,6 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meop/golie/ui"
+
 	"github.com/meop/gitbin/internal/config"
 )
 
@@ -31,13 +33,13 @@ func runList(cmd *cobra.Command, args []string) error {
 	cfg := ci.cfg
 	manifest := ci.manifest
 	if len(manifest.Extracts) == 0 {
-		print("no packages installed")
+		ui.Out("no packages installed")
 		return nil
 	}
 
 	extracts := findExtracts(manifest.Extracts, args, ci.registry)
 	if len(extracts) == 0 {
-		print(msgNoMatch)
+		ui.Out(msgNoMatch)
 		return nil
 	}
 	keys := make([]string, 0, len(extracts))
@@ -46,7 +48,8 @@ func runList(cmd *cobra.Command, args []string) error {
 	}
 	slices.Sort(keys)
 
-	if printNameList(keys) {
+	if ui.NamesOnly() {
+		ui.Names(keys)
 		return nil
 	}
 
@@ -59,10 +62,10 @@ func runList(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(tableRows) == 0 {
-		print("no packages installed")
+		ui.Out("no packages installed")
 		return nil
 	}
 	colors := []func(string) string{nil, colorfn(cfg, "info"), nil, nil, nil, nil}
-	printTable([]string{"name", "version", "pin", "source", "type", "target"}, tableRows, colors)
+	ui.Table([]string{"name", "version", "pin", "source", "type", "target"}, tableRows, colors)
 	return nil
 }

@@ -39,7 +39,7 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 	// initCommand, which would fail fast and acquire locks.
 	cfg, err := config.LoadSettings()
 	if err != nil {
-		printFail(nil, "could not load settings: %v", err)
+		ui.Fail("could not load settings: %v", err)
 		return errSilent
 	}
 
@@ -80,7 +80,7 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 
 	gitbinDir, err := store.Dir()
 	if err != nil {
-		printFail(nil, "could not determine gitbin directory: %v", err)
+		ui.Fail("could not determine gitbin directory: %v", err)
 		return errSilent
 	}
 

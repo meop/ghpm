@@ -36,23 +36,29 @@ const msgGitbinUpToDate = "gitbin is up to date"
 // only read gitbin's releases, and upgrade is the one command about gitbin.
 const msgItself = "cannot %s itself"
 
+var errSilent = errors.New("")
+
 // isItself says whether arg names gitbin, pinned or not.
-func isItself(arg string) bool {
-	name, _, _ := config.ParseVersionSuffix(arg)
-	return name == binGitbin
+func isItself(arg string) bool { return pkgOf(arg) == binGitbin }
+
+// pkgOf is the package a name is of: "rg@15" is "rg"'s, which is what
+// ui.Failures ranks a failure by when it was typed without its pin.
+func pkgOf(name string) string {
+	pkg, _, _ := config.ParseVersionSuffix(name)
+	return pkg
 }
 
 // refuseItself fails gitbin as a package of op and returns what the closing
 // table is owed for it. Named beside other packages, that is a failed item
 // like any other, and the rest go on. Named alone, it is nothing: the line
 // just printed is the whole run, and a table under it would only say it again.
-func refuseItself(cfg *config.Settings, op string, alone bool) []failedItem {
+func refuseItself(op string, alone bool) []ui.Failure {
 	reason := fmt.Sprintf(msgItself, op)
-	printFail(cfg, "%s: %s", binGitbin, reason)
+	ui.Fail("%s: %s", binGitbin, reason)
 	if alone {
 		return nil
 	}
-	return []failedItem{{name: binGitbin, reason: reason}}
+	return []ui.Failure{{Name: binGitbin, Reason: reason}}
 }
 
 // msgCannotUpgradeItself is msgItself for upgrade, which is refused only of a
@@ -60,56 +66,9 @@ func refuseItself(cfg *config.Settings, op string, alone bool) []failedItem {
 // is what says who does upgrade it.
 const msgCannotUpgradeItself = "%s: cannot upgrade itself, running from %s"
 
-// msgDryRun is printed at every dry-run bail point (gate's preview table, and
-// tidy's per-category previews) so the run doesn't just show a table and then
-// go quiet — nothing distinguished that from a hang or an already-current state.
-const msgDryRun = "dry run, no changes made"
-
 // msgNoMatch is shown when a name filter was given but matched nothing installed,
 // to distinguish it from an empty install set ("no packages installed").
 const msgNoMatch = "no packages matched"
-
-// failedItem is one item that didn't make it into a mutating command's
-// success count, paired with why. Go's errors already carry a full reason
-// (wrapped context, %v-formatted) at the moment of failure; collecting it
-// here instead of only printing it inline means the reason survives to the
-// closing report even after the inline moment has scrolled out of view —
-// the user never has to scroll up to find out why something failed.
-type failedItem struct {
-	name   string
-	reason string
-}
-
-// printFailedTable closes out a mutating multi-item command with a table of
-// what failed and why — not just a count, and not something the user has to
-// scroll up to find, since the reason is right there. This is *instead of*
-// an inline printFail at each failure site, not in addition to it: printing
-// the same reason twice (once when it happens, once in this table) is the
-// kind of close-proximity duplication that's worse than just picking the one
-// place — the table — that's guaranteed to still be on screen when the run
-// ends. noun is singular ("package", "component", "asset"). It is a step of
-// its own, so it asks for its blank before it, none when nothing has printed
-// yet, and none after: a step after it asks for its own. order is the names as
-// the user typed them, which the rows keep; with none (a run over the whole
-// manifest) the rows are by name.
-func printFailedTable(cfg *config.Settings, noun string, items []failedItem, order []string) {
-	if len(items) == 0 {
-		return
-	}
-	sorted := slices.Clone(items)
-	if len(order) == 0 {
-		slices.SortFunc(sorted, func(a, b failedItem) int { return strings.Compare(a.name, b.name) })
-	} else {
-		slices.SortStableFunc(sorted, func(a, b failedItem) int { return argRank(order, a.name) - argRank(order, b.name) })
-	}
-	sep()
-	printFail(cfg, "%d %s(s) failed", len(sorted), noun)
-	rows := make([][]string, len(sorted))
-	for i, it := range sorted {
-		rows[i] = []string{it.name, it.reason}
-	}
-	printTable([]string{"name", "reason"}, rows, nil)
-}
 
 type cmdInit struct {
 	cfg      *config.Settings
@@ -152,7 +111,7 @@ func initCommand(ctx context.Context, opts cmdOptions) (*cmdInit, error) {
 	if opts.Lock {
 		unlock, err := config.AcquireLock()
 		if err != nil {
-			printFail(nil, "%v", err)
+			ui.Fail("%v", err)
 			return nil, errSilent
 		}
 		ci.unlock = unlock
@@ -160,7 +119,7 @@ func initCommand(ctx context.Context, opts cmdOptions) (*cmdInit, error) {
 
 	cfg, err := config.LoadSettings()
 	if err != nil {
-		printFail(nil, "could not load settings: %v", err)
+		ui.Fail("could not load settings: %v", err)
 		return nil, ci.fail()
 	}
 	ci.cfg = cfg
@@ -171,7 +130,7 @@ func initCommand(ctx context.Context, opts cmdOptions) (*cmdInit, error) {
 	if opts.Manifest {
 		manifest, err := config.LoadManifest()
 		if err != nil {
-			printFail(cfg, "could not load manifest: %v", err)
+			ui.Fail("could not load manifest: %v", err)
 			return nil, ci.fail()
 		}
 		ci.manifest = manifest
@@ -179,14 +138,14 @@ func initCommand(ctx context.Context, opts cmdOptions) (*cmdInit, error) {
 
 	if opts.Dirs {
 		if err := config.EnsureDirs(); err != nil {
-			printFail(cfg, "%v", err)
+			ui.Fail("%v", err)
 			return nil, ci.fail()
 		}
 	}
 
 	if opts.Shim {
 		if err := syncWedge(ctx); err != nil {
-			printFail(cfg, "%v", err)
+			ui.Fail("%v", err)
 			return nil, ci.fail()
 		}
 	}
@@ -194,7 +153,7 @@ func initCommand(ctx context.Context, opts cmdOptions) (*cmdInit, error) {
 	if opts.Registry || opts.GH {
 		reg, err := config.LoadRegistry()
 		if err != nil {
-			printFail(cfg, "could not load the registry: %v", err)
+			ui.Fail("could not load the registry: %v", err)
 			return nil, ci.fail()
 		}
 		ci.registry = reg
@@ -301,20 +260,20 @@ func addNameFormatFlags(cmd *cobra.Command) {
 	cmd.Flags().BoolVarP(&shortNames, "short-names", "s", false, "Print names only, space-separated on one line")
 }
 
-func saveManifest(cfg *config.Settings, manifest *config.Manifest) error {
+func saveManifest(manifest *config.Manifest) error {
 	if err := config.SaveManifest(manifest); err != nil {
-		printFail(cfg, "could not save manifest: %v", err)
+		ui.Fail("could not save manifest: %v", err)
 		return errSilent
 	}
 	return nil
 }
 
-func printRateLimited(cfg *config.Settings, key string) {
-	printWarn(cfg, "%s: rate limited", key)
+func printRateLimited(key string) {
+	ui.Warn("%s: rate limited", key)
 }
 
-func printRateLimitSummary(cfg *config.Settings, checked, total, skipped int) {
-	printWarn(cfg, "checked %d/%d packages (%d skipped due to rate limiting)", checked, total, skipped)
+func printRateLimitSummary(checked, total, skipped int) {
+	ui.Warn("checked %d/%d packages (%d skipped due to rate limiting)", checked, total, skipped)
 }
 
 // appendEntryRows appends one row per bin or font in the package entry. prefix
@@ -390,7 +349,7 @@ func selectAndNameBins(bins []asset.BinCandidate, manifestKey, pkgName string, p
 	rawKeys := make([]string, len(selected))
 	proposed := proposedShimNames(manifestKey, selected)
 	for i, s := range selected {
-		print("%s: bin found [%s]", pkgName, s.Key())
+		ui.Out("%s: bin found [%s]", pkgName, s.Key())
 		rawKeys[i] = s.Key()
 	}
 	shimNames := proposed
@@ -442,7 +401,7 @@ func selectAndNameFonts(fonts []asset.FontCandidate, pkgName string, reserved ma
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		print("%s: font found [%s]", pkgName, name)
+		ui.Out("%s: font found [%s]", pkgName, name)
 	}
 	return named, declinedKeys(fontKeys(fonts), named), false, nil
 }
@@ -517,7 +476,7 @@ type assetDownload struct {
 // upgrade.go) so the message can't drift out of sync between them or end up
 // duplicated across two independently-maintained copies.
 func downloadAsset(ctx context.Context, client provider.Provider, source, tagName, assetName, dest, displayName string) error {
-	print("%s: asset fetching [%s]...", displayName, assetName)
+	ui.Out("%s: asset fetching [%s]...", displayName, assetName)
 	return client.DownloadAsset(ctx, source, tagName, assetName, dest)
 }
 
@@ -755,21 +714,6 @@ func findExtracts(extracts map[string]config.PackageEntry, terms []string, reg c
 	return found
 }
 
-// printNameList prints names in long or short format. Returns true if either flag was set.
-func printNameList(names []string) bool {
-	if longNames {
-		for _, n := range names {
-			fmt.Println(n)
-		}
-		return true
-	}
-	if shortNames {
-		fmt.Println(strings.Join(names, " "))
-		return true
-	}
-	return false
-}
-
 // assetVersion is the version the release's assets are named by: the tag they
 // hang off, which is not the release's own after a pointer hop
 func assetVersion(rel provider.Release) string { return config.NormalizeVersion(rel.DownloadTag()) }
@@ -834,19 +778,4 @@ func expandBinKeys(pkg config.PackageEntry, found []string, version string) (bin
 		declined = append(declined, expand(key))
 	}
 	return bin, declined
-}
-
-// argRank is where name comes in args, as typed or by its package ("rg@15"
-// typed as "rg@15" or "rg"); after them all when it is none of them
-func argRank(args []string, name string) int {
-	if i := slices.Index(args, name); i >= 0 {
-		return i
-	}
-	base, _, _ := config.ParseVersionSuffix(name)
-	for i, a := range args {
-		if b, _, _ := config.ParseVersionSuffix(a); b == base {
-			return i
-		}
-	}
-	return len(args)
 }

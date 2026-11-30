@@ -39,8 +39,8 @@ func makeCacheEntry(t *testing.T, age time.Duration) string {
 
 func TestCleanStaleHTTPCache_RemovesStaleKeepsFresh(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	stale := makeCacheEntry(t, time.Hour)
 	fresh := makeCacheEntry(t, 0)
@@ -62,8 +62,8 @@ func TestCleanStaleHTTPCache_RemovesStaleKeepsFresh(t *testing.T) {
 
 func TestCleanStaleHTTPCache_KeepsEverythingFresh(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	fresh := makeCacheEntry(t, 0)
 
@@ -77,8 +77,8 @@ func TestCleanStaleHTTPCache_KeepsEverythingFresh(t *testing.T) {
 
 func TestCleanStaleHTTPCache_BadTTLLeavesCacheAlone(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	stale := makeCacheEntry(t, time.Hour)
 

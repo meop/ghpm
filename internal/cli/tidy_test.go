@@ -41,8 +41,8 @@ func makeBinDir(t *testing.T, files ...string) string {
 
 func TestCleanBrokenInstalls_MissingShim(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	pkgsDir, err := store.ExtractsDir()
 	if err != nil {
@@ -61,7 +61,7 @@ func TestCleanBrokenInstalls_MissingShim(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 
-	cleanBrokenInstalls(nil, manifest, downloadDir)
+	cleanBrokenInstalls(manifest, downloadDir)
 
 	if _, ok := manifest.Extracts["fzf"]; ok {
 		t.Error("manifest entry was not removed")
@@ -73,8 +73,8 @@ func TestCleanBrokenInstalls_MissingShim(t *testing.T) {
 
 func TestCleanBrokenInstalls_MissingExtract(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	binDir := makeBinDir(t, "fzf")
 	downloadDir, err := store.ReleaseBaseDir()
@@ -87,7 +87,7 @@ func TestCleanBrokenInstalls_MissingExtract(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 
-	cleanBrokenInstalls(nil, manifest, downloadDir)
+	cleanBrokenInstalls(manifest, downloadDir)
 
 	if _, ok := manifest.Extracts["fzf"]; ok {
 		t.Error("manifest entry was not removed")
@@ -99,8 +99,8 @@ func TestCleanBrokenInstalls_MissingExtract(t *testing.T) {
 
 func TestCleanBrokenInstalls_HealthyInstall(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	makeBinDir(t, "fzf")
 	pkgsDir, err := store.ExtractsDir()
@@ -120,7 +120,7 @@ func TestCleanBrokenInstalls_HealthyInstall(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 
-	if cleaned := cleanBrokenInstalls(nil, manifest, downloadDir); cleaned {
+	if cleaned := cleanBrokenInstalls(manifest, downloadDir); cleaned {
 		t.Error("should not have reported anything to clean")
 	}
 	if _, ok := manifest.Extracts["fzf"]; !ok {
@@ -130,8 +130,8 @@ func TestCleanBrokenInstalls_HealthyInstall(t *testing.T) {
 
 func TestCleanBrokenInstalls_PartialShim_TrimsOne(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	makeBinDir(t, "uv")
 	pkgsDir, err := store.ExtractsDir()
@@ -151,7 +151,7 @@ func TestCleanBrokenInstalls_PartialShim_TrimsOne(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"uv": {Version: "0.7.0", Assets: []string{"uv.tar.gz"}, Bin: map[string]string{"uv": "uv", "uvx": "uvx"}}},
 	}
 
-	if cleaned := cleanBrokenInstalls(nil, manifest, downloadDir); !cleaned {
+	if cleaned := cleanBrokenInstalls(manifest, downloadDir); !cleaned {
 		t.Error("should have reported missing shim")
 	}
 	entry, ok := manifest.Extracts["uv"]
@@ -171,11 +171,11 @@ func TestCleanBrokenInstalls_PartialShim_TrimsOne(t *testing.T) {
 
 // TestCleanBrokenInstalls_DryRun_PrintsMessage locks in the fix for a dry run
 // that showed a preview table and then went silent, with no way to tell that
-// apart from a hang. Every tidy dry-run bail now prints msgDryRun.
+// apart from a hang. Every tidy dry-run bail now prints ui.PreviewMsg.
 func TestCleanBrokenInstalls_DryRun_PrintsMessage(t *testing.T) {
 	withHome(t)
-	dryRun = true
-	defer func() { dryRun = false }()
+	setDryRun(true)
+	defer func() { setDryRun(false) }()
 
 	pkgsDir, err := store.ExtractsDir()
 	if err != nil {
@@ -198,12 +198,12 @@ func TestCleanBrokenInstalls_DryRun_PrintsMessage(t *testing.T) {
 	ui.SetOutput(&buf)
 	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
 
-	if cleaned := cleanBrokenInstalls(nil, manifest, downloadDir); !cleaned {
+	if cleaned := cleanBrokenInstalls(manifest, downloadDir); !cleaned {
 		t.Fatal("expected the broken install to be reported")
 	}
 
 	out := buf.String()
-	if !strings.Contains(out, msgDryRun) {
+	if !strings.Contains(out, ui.PreviewMsg) {
 		t.Errorf("expected the dry-run closing message, got:\n%s", out)
 	}
 	if _, ok := manifest.Extracts["fzf"]; !ok {
@@ -216,8 +216,8 @@ func TestCleanBrokenInstalls_DryRun_PrintsMessage(t *testing.T) {
 
 func TestCleanBrokenInstalls_AllShimsMissing_AutoRemovesExtract(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	pkgsDir, err := store.ExtractsDir()
 	if err != nil {
@@ -236,7 +236,7 @@ func TestCleanBrokenInstalls_AllShimsMissing_AutoRemovesExtract(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 
-	cleanBrokenInstalls(nil, manifest, downloadDir)
+	cleanBrokenInstalls(manifest, downloadDir)
 
 	if _, ok := manifest.Extracts["fzf"]; ok {
 		t.Error("manifest entry should have been auto-removed when last shim was trimmed")
@@ -248,8 +248,8 @@ func TestCleanBrokenInstalls_AllShimsMissing_AutoRemovesExtract(t *testing.T) {
 
 func TestCleanOrphanedBinShims_OrphanedShim(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	binDir := makeBinDir(t, "fzf", "orphan")
 	pkgsDir, err := store.ExtractsDir()
@@ -265,7 +265,7 @@ func TestCleanOrphanedBinShims_OrphanedShim(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 
-	cleanOrphanedBinShims(nil, manifest)
+	cleanOrphanedBinShims(manifest)
 
 	if _, err := os.Lstat(filepath.Join(binDir, "fzf")); err != nil {
 		t.Error("fzf shim was removed but should have been kept")
@@ -277,8 +277,8 @@ func TestCleanOrphanedBinShims_OrphanedShim(t *testing.T) {
 
 func TestCleanOrphanedBinShims_KeepsSelfManaged(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	binDir := makeBinDir(t, exeName("gitbin"), "orphan")
 
@@ -287,7 +287,7 @@ func TestCleanOrphanedBinShims_KeepsSelfManaged(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{},
 	}
 
-	cleanOrphanedBinShims(nil, manifest)
+	cleanOrphanedBinShims(manifest)
 
 	// gh is a package now, not machinery, so bin/ exempts only gitbin itself
 	for _, name := range []string{exeName("gitbin")} {
@@ -309,8 +309,8 @@ func TestCleanOrphanedBinShims_KeepsSelfManaged(t *testing.T) {
 // permissions, which behave inconsistently when tests run as root.
 func TestCleanOrphanedBinShims_ReportsActualRemovedCount(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	binDir := makeBinDir(t, "orphan-removable")
 	stuckDir := filepath.Join(binDir, "orphan-stuck")
@@ -330,7 +330,7 @@ func TestCleanOrphanedBinShims_ReportsActualRemovedCount(t *testing.T) {
 	ui.SetOutput(&buf)
 	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
 
-	cleanOrphanedBinShims(nil, manifest)
+	cleanOrphanedBinShims(manifest)
 
 	if _, err := os.Lstat(filepath.Join(binDir, "orphan-removable")); !os.IsNotExist(err) {
 		t.Error("orphan-removable should have been removed")
@@ -351,8 +351,8 @@ func TestCleanOrphanedBinShims_ReportsActualRemovedCount(t *testing.T) {
 func TestCleanOrphanedFonts_AllMissing(t *testing.T) {
 	withHome(t)
 	t.Setenv("XDG_DATA_HOME", "")
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	pkgsDir, err := store.ExtractsDir()
 	if err != nil {
@@ -374,7 +374,7 @@ func TestCleanOrphanedFonts_AllMissing(t *testing.T) {
 		}}},
 	}
 
-	cleaned := cleanOrphanedFonts(nil, manifest, downloadDir)
+	cleaned := cleanOrphanedFonts(manifest, downloadDir)
 	if !cleaned {
 		t.Fatal("expected orphaned fonts to be found")
 	}
@@ -391,8 +391,8 @@ func TestCleanOrphanedFonts_AllMissing(t *testing.T) {
 func TestCleanOrphanedFonts_OneMissingKeepsOther(t *testing.T) {
 	withHome(t)
 	t.Setenv("XDG_DATA_HOME", "")
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	pkgsDir, err := store.ExtractsDir()
 	if err != nil {
@@ -420,7 +420,7 @@ func TestCleanOrphanedFonts_OneMissingKeepsOther(t *testing.T) {
 		}}},
 	}
 
-	cleaned := cleanOrphanedFonts(nil, manifest, downloadDir)
+	cleaned := cleanOrphanedFonts(manifest, downloadDir)
 	if !cleaned {
 		t.Fatal("expected orphaned font to be found")
 	}
@@ -442,8 +442,8 @@ func TestCleanOrphanedFonts_OneMissingKeepsOther(t *testing.T) {
 
 func TestCleanOrphanedExtracts_OrphanedExtract(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	pkgsDir, err := store.ExtractsDir()
 	if err != nil {
@@ -453,7 +453,7 @@ func TestCleanOrphanedExtracts_OrphanedExtract(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cleanOrphanedExtracts(nil, &config.Manifest{
+	cleanOrphanedExtracts(&config.Manifest{
 		Sources:  map[string]string{},
 		Extracts: map[string]config.PackageEntry{},
 	})
@@ -465,8 +465,8 @@ func TestCleanOrphanedExtracts_OrphanedExtract(t *testing.T) {
 
 func TestCleanOrphanedExtracts_WhatAnOpLeftStagedOrAside(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 
 	makeBinDir(t, "fzf")
 	pkgsDir, err := store.ExtractsDir()
@@ -484,7 +484,7 @@ func TestCleanOrphanedExtracts_WhatAnOpLeftStagedOrAside(t *testing.T) {
 		Extracts: map[string]config.PackageEntry{"fzf": {Version: "0.58.0", Assets: []string{"fzf.tar.gz"}, Bin: map[string]string{"fzf": "fzf"}}},
 	}
 
-	cleanOrphanedExtracts(nil, manifest)
+	cleanOrphanedExtracts(manifest)
 
 	entries, err := os.ReadDir(pkgsDir)
 	if err != nil {

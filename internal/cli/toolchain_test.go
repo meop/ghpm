@@ -172,8 +172,8 @@ func TestRefreshWedge_MovesToTheLatestAndLeavesNothingElse(t *testing.T) {
 func TestSyncWedge_DryRunWritesNothing(t *testing.T) {
 	withHome(t)
 	pointWedgeAt(t, faketool.Unreachable(t))
-	dryRun = true
-	defer func() { dryRun = false }()
+	setDryRun(true)
+	defer func() { setDryRun(false) }()
 
 	if err := syncWedge(context.Background()); err != nil {
 		t.Fatalf("expected a dry run to be a silent no-op, got %v", err)

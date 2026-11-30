@@ -121,8 +121,8 @@ func TestChooseSource_ADuplicateRegistryNameIsANumberedPick(t *testing.T) {
 		t.Errorf("rows in host order:\n%s", out)
 	}
 
-	yes = true
-	t.Cleanup(func() { yes = false })
+	setYes(true)
+	t.Cleanup(func() { setYes(false) })
 	if p, err := chooseSource(context.Background(), ci, "tool", ""); err != nil || p.source != "github.com/org/tool" {
 		t.Errorf("-y takes the first row: %+v, %v", p, err)
 	}
@@ -157,8 +157,8 @@ func TestChooseSource_YesTakesTheFirstRow(t *testing.T) {
 	e.gh.AddRelease("org/tool", release("v1.0.0"))
 	e.ghe.AddRelease("org/tool", release("v2.0.0"))
 	ci := e.init(t)
-	yes = true
-	t.Cleanup(func() { yes = false })
+	setYes(true)
+	t.Cleanup(func() { setYes(false) })
 
 	p, err := chooseSource(context.Background(), ci, "org/tool", "")
 	if err != nil || p.source != "github.com/org/tool" {
@@ -174,8 +174,8 @@ func TestChooseSource_YesSkipsTheNameWhenAHostAheadOfTheFirstMatchFailed(t *test
 	e.ghe.AddRelease("org/tool", release("v2.0.0"))
 	e.rate(e.gh)
 	ci := e.init(t)
-	yes = true
-	t.Cleanup(func() { yes = false })
+	setYes(true)
+	t.Cleanup(func() { setYes(false) })
 
 	_, err := chooseSource(context.Background(), ci, "org/tool", "")
 	if err == nil || !strings.Contains(err.Error(), "github.com failed") {
@@ -183,7 +183,7 @@ func TestChooseSource_YesSkipsTheNameWhenAHostAheadOfTheFirstMatchFailed(t *test
 	}
 
 	// without --yes the user sees the failure beside what the others found, and chooses
-	yes = false
+	setYes(false)
 	ui.SetInput(strings.NewReader("1\n"))
 	e.out.Reset()
 	p, err := chooseSource(context.Background(), ci, "org/tool", "")
@@ -200,8 +200,8 @@ func TestChooseSource_AFailedHostBehindTheMatchDoesNotStopYes(t *testing.T) {
 	e.gh.AddRelease("org/tool", release("v1.0.0"))
 	e.ghe.Fail = func(*http.Request) (int, string) { return 502, `{"message":"bad gateway"}` }
 	ci := e.init(t)
-	yes = true
-	t.Cleanup(func() { yes = false })
+	setYes(true)
+	t.Cleanup(func() { setYes(false) })
 
 	p, err := chooseSource(context.Background(), ci, "org/tool", "")
 	if err != nil || p.source != "github.com/org/tool" {
@@ -315,8 +315,8 @@ func TestRunFind_ListsEachHostsResultForAnOrgProject(t *testing.T) {
 func TestRunInfo_AnOrgProjectIsLookedUpOnTheHosts(t *testing.T) {
 	e := newSourcesEnv(t)
 	e.gh.AddRelease("org/tool", fakegh.Release{Tag: "v1.0.0", Assets: []fakegh.Asset{{Name: "tool-1.0.0.tar.gz", Body: []byte("x")}}})
-	yes = true
-	t.Cleanup(func() { yes = false })
+	setYes(true)
+	t.Cleanup(func() { setYes(false) })
 
 	if err := runInfo(cmdWithContext(), []string{"org/tool"}); err != nil {
 		t.Fatalf("%v\n%s", err, e.out.String())
@@ -328,8 +328,8 @@ func TestRunInfo_AnOrgProjectIsLookedUpOnTheHosts(t *testing.T) {
 
 func TestTidy_DropsHostsNoSourceIsOn(t *testing.T) {
 	newSourcesEnv(t)
-	yes = true
-	t.Cleanup(func() { yes = false })
+	setYes(true)
+	t.Cleanup(func() { setYes(false) })
 	m := &config.Manifest{
 		Sources:  map[string]string{"tool": "ghe.example.com/org/tool"},
 		Extracts: map[string]config.PackageEntry{},
@@ -340,12 +340,12 @@ func TestTidy_DropsHostsNoSourceIsOn(t *testing.T) {
 	}
 	writeManifest(t, m)
 
-	dryRun = true
-	if cleanOrphanedHosts(nil, m, config.Registry{}); len(m.Hosts) != 2 {
+	setDryRun(true)
+	if cleanOrphanedHosts(m, config.Registry{}); len(m.Hosts) != 2 {
 		t.Errorf("a dry run drops nothing: %v", m.Hosts)
 	}
-	dryRun = false
-	if !cleanOrphanedHosts(nil, m, config.Registry{}) {
+	setDryRun(false)
+	if !cleanOrphanedHosts(m, config.Registry{}) {
 		t.Error("something was tidied")
 	}
 	if _, ok := m.Hosts["unused.example.org"]; ok || len(m.Hosts) != 1 {
@@ -358,7 +358,7 @@ func TestTidy_DropsHostsNoSourceIsOn(t *testing.T) {
 	if got := tidy.FindOrphanHosts(m); len(got) != 0 {
 		t.Errorf("%v", got)
 	}
-	if cleanOrphanedHosts(nil, m, config.Registry{}) {
+	if cleanOrphanedHosts(m, config.Registry{}) {
 		t.Error("nothing is left to tidy")
 	}
 }
@@ -368,8 +368,8 @@ func TestTidy_DropsHostsNoSourceIsOn(t *testing.T) {
 // on keeps it.
 func TestTidy_DropsHostsTheRegistryNowStates(t *testing.T) {
 	newSourcesEnv(t)
-	yes = true
-	t.Cleanup(func() { yes = false })
+	setYes(true)
+	t.Cleanup(func() { setYes(false) })
 	m := &config.Manifest{
 		Sources:  map[string]string{"a": "stated.example.org/o/a", "b": "disputed.example.org/o/b", "c": "probed.example.org/o/c"},
 		Extracts: map[string]config.PackageEntry{},
@@ -385,12 +385,12 @@ func TestTidy_DropsHostsTheRegistryNowStates(t *testing.T) {
 		Conflicts: map[string]config.HostConflict{"disputed.example.org": {Host: "disputed.example.org"}},
 	}
 
-	dryRun = true
-	if cleanOrphanedHosts(nil, m, reg); len(m.Hosts) != 3 {
+	setDryRun(true)
+	if cleanOrphanedHosts(m, reg); len(m.Hosts) != 3 {
 		t.Errorf("a dry run drops nothing: %v", m.Hosts)
 	}
-	dryRun = false
-	if !cleanOrphanedHosts(nil, m, reg) {
+	setDryRun(false)
+	if !cleanOrphanedHosts(m, reg) {
 		t.Error("something was tidied")
 	}
 	if _, ok := m.Hosts["stated.example.org"]; ok || len(m.Hosts) != 2 {
@@ -404,8 +404,8 @@ func TestTidy_DropsHostsTheRegistryNowStates(t *testing.T) {
 
 func TestRunRemove_DropsTheHostOfTheLastSourceOnIt(t *testing.T) {
 	newSourcesEnv(t)
-	yes = true
-	t.Cleanup(func() { yes = false })
+	setYes(true)
+	t.Cleanup(func() { setYes(false) })
 	writeManifest(t, &config.Manifest{
 		Sources: map[string]string{
 			"tool":  "ghe.example.com/org/tool",

@@ -10,6 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meop/golie/ui"
+
 	"github.com/meop/gitbin/internal/asset"
 	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/parallel"
@@ -78,7 +80,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	dirs := ci.dirs
 
 	var hadErrors bool
-	var failedItems []failedItem
+	var failedItems []ui.Failure
 	targets := map[string]config.PackageEntry{}
 	if len(args) == 0 {
 		targets = allTargets(manifest.Extracts, renew)
@@ -86,17 +88,17 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		for _, name := range args {
 			if isItself(name) {
 				hadErrors = true
-				failedItems = append(failedItems, refuseItself(cfg, op, len(args) == 1)...)
+				failedItems = append(failedItems, refuseItself(op, len(args) == 1)...)
 				continue
 			}
 			matched := filterExtracts(manifest.Extracts, []string{canonicalKey(name, manifest, ci.registry)})
 			if len(matched) == 0 {
-				print("%s: not installed", name)
+				ui.Out("%s: not installed", name)
 				continue
 			}
 			for key, p := range matched {
 				if p.Pin == "fixed" && !renew {
-					print("%s: fixed at %s, skipping", key, p.Version)
+					ui.Out("%s: fixed at %s, skipping", key, p.Version)
 					continue
 				}
 				targets[key] = p
@@ -105,7 +107,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	}
 	if len(targets) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems, args)
+			ui.Failures("package", failedItems, args, pkgOf)
 			return errSilent
 		}
 		return nil
@@ -158,12 +160,12 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		if res.Err != nil {
 			if provider.IsRateLimited(res.Err) {
 				skipped++
-				printRateLimited(cfg, res.Key)
+				printRateLimited(res.Key)
 				continue
 			}
-			printFail(cfg, "%s: %v", res.Key, res.Err)
+			ui.Fail("%s: %v", res.Key, res.Err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: res.Key, reason: res.Err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: res.Key, Reason: res.Err.Error()})
 			continue
 		}
 		checked++
@@ -176,15 +178,15 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	}
 
 	if skipped > 0 {
-		printRateLimitSummary(cfg, checked, len(items), skipped)
+		printRateLimitSummary(checked, len(items), skipped)
 	}
 
 	if len(outdated) == 0 {
 		if skipped == 0 && !renew {
-			print(msgAllUpToDate)
+			ui.Out(msgAllUpToDate)
 		}
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems, args)
+			ui.Failures("package", failedItems, args, pkgOf)
 			return errSilent
 		}
 		return nil
@@ -197,7 +199,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		for _, o := range outdated {
 			gateRows = append(gateRows, []string{o.key, o.pkg.Version, o.pkg.Pin, o.source})
 		}
-		if !gate([]string{"name", "version", "pin", "source"}, gateRows, nil, fmt.Sprintf("renew %d package(s)", len(outdated))) {
+		if !ui.Gate([]string{"name", "version", "pin", "source"}, gateRows, nil, fmt.Sprintf("renew %d package(s)", len(outdated))) {
 			return nil
 		}
 	} else {
@@ -206,7 +208,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		for _, o := range outdated {
 			gateRows = append(gateRows, []string{o.key, o.pkg.Version, config.NormalizeVersion(o.latestTag), o.pkg.Pin, o.source})
 		}
-		if !gate([]string{"name", "version", "update", "pin", "source"}, gateRows, updateColors, fmt.Sprintf("update %d package(s)", len(outdated))) {
+		if !ui.Gate([]string{"name", "version", "update", "pin", "source"}, gateRows, updateColors, fmt.Sprintf("update %d package(s)", len(outdated))) {
 			return nil
 		}
 	}
@@ -222,9 +224,9 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	for _, o := range outdated {
 		rel, err := provider.ReleaseAt(ctx, client, o.source, o.latestTag, ci.registry.SpecFor(pkgBaseName(o.key), o.source))
 		if err != nil {
-			printFail(cfg, "%s: %v", o.key, err)
+			ui.Fail("%s: %v", o.key, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: o.key, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: o.key, Reason: err.Error()})
 			continue
 		}
 		// The hint match keys off the version embedded in asset filenames, which
@@ -235,9 +237,9 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 			pkgName, _, _ := config.ParseVersionSuffix(o.key)
 			ac, acErr := asset.SelectAssetAuto(rel.Assets, cfg, "", pkgName)
 			if acErr != nil {
-				printFail(cfg, "%s: %v", o.key, acErr)
+				ui.Fail("%s: %v", o.key, acErr)
 				hadErrors = true
-				failedItems = append(failedItems, failedItem{name: o.key, reason: acErr.Error()})
+				failedItems = append(failedItems, ui.Failure{Name: o.key, Reason: acErr.Error()})
 				continue
 			}
 			picked, chErr := asset.PromptAssetsMulti(ac, o.key)
@@ -245,9 +247,9 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 				continue
 			}
 			if chErr != nil {
-				printFail(cfg, "%s: %v", o.key, chErr)
+				ui.Fail("%s: %v", o.key, chErr)
 				hadErrors = true
-				failedItems = append(failedItems, failedItem{name: o.key, reason: chErr.Error()})
+				failedItems = append(failedItems, ui.Failure{Name: o.key, Reason: chErr.Error()})
 				continue
 			}
 			chosens = picked
@@ -257,9 +259,9 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		}
 		chosens, err = withChecksums(ctx, client, o.source, rel, chosens)
 		if err != nil {
-			printFail(cfg, "%s: %v", o.key, err)
+			ui.Fail("%s: %v", o.key, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: o.key, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: o.key, Reason: err.Error()})
 			continue
 		}
 		ready = append(ready, syncJob{key: o.key, source: o.source, pkg: o.pkg, release: rel, chosens: chosens})
@@ -267,7 +269,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 
 	if len(ready) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems, args)
+			ui.Failures("package", failedItems, args, pkgOf)
 			return errSilent
 		}
 		return nil
@@ -281,9 +283,9 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	for i, r := range ready {
 		cacheDir, err := dirs.ReleaseDir(r.source, r.release.TagName)
 		if err != nil {
-			printFail(cfg, "%s: %v", r.key, err)
+			ui.Fail("%s: %v", r.key, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: r.key, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: r.key, Reason: err.Error()})
 			continue
 		}
 		cacheDirs[i] = cacheDir
@@ -302,9 +304,9 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 			continue
 		}
 		if err, failed := downloadErrs[i]; failed {
-			printFail(cfg, "%s: %v", r.key, err)
+			ui.Fail("%s: %v", r.key, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: r.key, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: r.key, Reason: err.Error()})
 			continue
 		}
 		syncTasks = append(syncTasks, parallel.Task[syncTaskResult]{
@@ -322,9 +324,9 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	updated := 0
 	for _, res := range parallel.Run(cmd.Context(), syncTasks, cfg.NumParallel) {
 		if res.Err != nil {
-			printFail(cfg, "%s: %v", res.Name, res.Err)
+			ui.Fail("%s: %v", res.Name, res.Err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: res.Name, reason: res.Err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: res.Name, Reason: res.Err.Error()})
 			continue
 		}
 		tr := res.Value
@@ -340,19 +342,19 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		placed, err := installVersion(jrn, tr.extractResult, newVer)
 		if err != nil {
 			_ = os.RemoveAll(tr.stageDir)
-			rollbackPkg(cfg, jrn, res.Name)
-			printFail(cfg, "%s: %v", res.Name, err)
+			rollbackPkg(jrn, res.Name)
+			ui.Fail("%s: %v", res.Name, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: res.Name, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: res.Name, Reason: err.Error()})
 			continue
 		}
 
 		if len(tr.bins) == 0 && len(tr.fonts) == 0 {
 			reason := fmt.Sprintf("no binaries or fonts found in %s", strings.Join(assetNames(tr.r.chosens), ", "))
-			printFail(cfg, "%s: %s", res.Name, reason)
+			ui.Fail("%s: %s", res.Name, reason)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: res.Name, reason: reason})
-			rollbackPkg(cfg, jrn, res.Name)
+			failedItems = append(failedItems, ui.Failure{Name: res.Name, Reason: reason})
+			rollbackPkg(jrn, res.Name)
 			continue
 		}
 
@@ -388,14 +390,14 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 					newBinDeclined[i] = recase[oldKey]
 				}
 				for _, binKey := range sortedValues(newBin) {
-					print("%s: bin found [%s]", res.Name, binKey)
+					ui.Out("%s: bin found [%s]", res.Name, binKey)
 				}
 			} else {
 				reserved := reservedShimNames(manifest, pkgBase)
 				bin, declined, skip, selErr := selectAndNameBins(tr.bins, tr.r.key, res.Name, pinned, reserved)
 				switch {
 				case selErr != nil:
-					printFail(cfg, "%s: %v", res.Name, selErr)
+					ui.Fail("%s: %v", res.Name, selErr)
 					hadErrors = true
 					pkgFailed = true
 					failReason = selErr.Error()
@@ -412,10 +414,10 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		// package used to have (newBin then stays empty) and the old shims still
 		// need removing.
 		if !pkgFailed && (len(tr.r.pkg.Bin) > 0 || len(newBin) > 0) {
-			installedBin, binErrs := syncBinShims(cfg, jrn, tr.pkgDir, tr.r.pkg.Bin, newBin, force)
+			installedBin, binErrs := syncBinShims(jrn, tr.pkgDir, tr.r.pkg.Bin, newBin, force)
 			newBin = installedBin
 			for _, e := range binErrs {
-				printFail(cfg, "%s: %s: could not update shim: %v", res.Name, e.name, e.err)
+				ui.Fail("%s: %s: could not update shim: %v", res.Name, e.name, e.err)
 				hadErrors = true
 				pkgFailed = true
 				if failReason == "" {
@@ -442,14 +444,14 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 					newFontDeclined[i] = recase[oldPath]
 				}
 				for _, fontName := range sortedKeys(newFont) {
-					print("%s: font found [%s]", res.Name, fontName)
+					ui.Out("%s: font found [%s]", res.Name, fontName)
 				}
 			} else {
 				fontReserved := reservedFontNames(manifest, pkgBase)
 				font, declined, skip, selErr := selectAndNameFonts(tr.fonts, res.Name, fontReserved)
 				switch {
 				case selErr != nil:
-					printFail(cfg, "%s: %v", res.Name, selErr)
+					ui.Fail("%s: %v", res.Name, selErr)
 					hadErrors = true
 					pkgFailed = true
 					if failReason == "" {
@@ -467,10 +469,10 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		// fonts — mirrors the bin handling above: a release can drop every font a
 		// package used to have, and the old ones still need uninstalling.
 		if !pkgFailed && (len(tr.r.pkg.Font) > 0 || len(newFont) > 0) {
-			installedFont, fontErrs, err := syncPkgFonts(cfg, jrn, placed, oldPkgDir, tr.r.pkg.Font, newFont)
+			installedFont, fontErrs, err := syncPkgFonts(jrn, placed, oldPkgDir, tr.r.pkg.Font, newFont)
 			newFont = installedFont
 			if err != nil {
-				printFail(cfg, "%s: font dir: %v", res.Name, err)
+				ui.Fail("%s: font dir: %v", res.Name, err)
 				hadErrors = true
 				pkgFailed = true
 				if failReason == "" {
@@ -478,7 +480,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 				}
 			}
 			for _, e := range fontErrs {
-				printFail(cfg, "%s: %s: could not install font: %v", res.Name, e.name, e.err)
+				ui.Fail("%s: %s: could not install font: %v", res.Name, e.name, e.err)
 				hadErrors = true
 				pkgFailed = true
 				if failReason == "" {
@@ -492,9 +494,9 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		// and the next run retries the update rather than believing it done.
 		if pkgFailed {
 			if failReason != "" {
-				failedItems = append(failedItems, failedItem{name: res.Name, reason: failReason})
+				failedItems = append(failedItems, ui.Failure{Name: res.Name, Reason: failReason})
 			}
-			rollbackPkg(cfg, jrn, res.Name)
+			rollbackPkg(jrn, res.Name)
 			continue
 		}
 		updated++
@@ -511,19 +513,19 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 		}
 
 		// Only now: every undo above restores from the version the version file left.
-		prune(cfg, res.Name, keyDir)
+		prune(res.Name, keyDir)
 	}
 
 	if updated > 0 {
 		if renew {
-			printPass(cfg, "renewed %d package(s)", updated)
+			ui.Pass("renewed %d package(s)", updated)
 		} else {
-			printPass(cfg, "updated %d package(s)", updated)
+			ui.Pass("updated %d package(s)", updated)
 		}
 	}
-	printFailedTable(cfg, "package", failedItems, args)
+	ui.Failures("package", failedItems, args, pkgOf)
 
-	if err := saveManifest(cfg, manifest); err != nil {
+	if err := saveManifest(manifest); err != nil {
 		return err
 	}
 
@@ -543,14 +545,14 @@ type shimSyncErr struct {
 // syncBinShims returns only the shims actually confirmed created, so a caller never records a failed one as installed.
 // Every shim it touches is journalled first, so the caller can put the package's shims back if any later step fails.
 // force lets a shim replace a file gitbin did not stamp.
-func syncBinShims(cfg *config.Settings, jrn *journal, pkgDir string, oldBin, newBin map[string]string, force bool) (installedBin map[string]string, errs []shimSyncErr) {
+func syncBinShims(jrn *journal, pkgDir string, oldBin, newBin map[string]string, force bool) (installedBin map[string]string, errs []shimSyncErr) {
 	for shimName := range oldBin {
 		if _, keep := newBin[shimName]; keep {
 			continue
 		}
 		undo := shimUndo(shimName)
 		if err := shim.Remove(shimName); err != nil {
-			printWarn(cfg, "%s: could not remove stale shim: %v", shimName, err)
+			ui.Warn("%s: could not remove stale shim: %v", shimName, err)
 			continue
 		}
 		jrn.Did("stale shim "+shimName, undo)
@@ -574,9 +576,9 @@ func syncBinShims(cfg *config.Settings, jrn *journal, pkgDir string, oldBin, new
 // rollbackPkg undoes everything a failed package mutated, reporting whatever
 // could not be undone. Its manifest entry is never touched, so it still
 // describes the state rolled back to and the next run retries from there.
-func rollbackPkg(cfg *config.Settings, jrn *journal, name string) {
+func rollbackPkg(jrn *journal, name string) {
 	for _, err := range jrn.Rollback() {
-		printWarn(cfg, "%s: could not roll back: %v", name, err)
+		ui.Warn("%s: could not roll back: %v", name, err)
 	}
 }
 
@@ -589,7 +591,7 @@ type fontSyncErr struct {
 
 // syncPkgFonts returns only the fonts actually confirmed installed, so a caller never records a failed one as installed.
 // It journals each font it touches against oldPkgDir the same way syncBinShims journals shims.
-func syncPkgFonts(cfg *config.Settings, jrn *journal, pkgDir, oldPkgDir string, oldFont, newFont map[string]string) (installedFont map[string]string, errs []fontSyncErr, err error) {
+func syncPkgFonts(jrn *journal, pkgDir, oldPkgDir string, oldFont, newFont map[string]string) (installedFont map[string]string, errs []fontSyncErr, err error) {
 	if len(oldFont) == 0 && len(newFont) == 0 {
 		return nil, nil, nil
 	}
@@ -612,7 +614,7 @@ func syncPkgFonts(cfg *config.Settings, jrn *journal, pkgDir, oldPkgDir string, 
 	}
 	for _, fontPath := range staleFontPaths(oldFont, sortedValues(newFont)) {
 		if err := uninstallFont(fontPath, fontsDir); err != nil {
-			printWarn(cfg, "%s: could not remove stale font: %v", filepath.Base(fontPath), err)
+			ui.Warn("%s: could not remove stale font: %v", filepath.Base(fontPath), err)
 			continue
 		}
 		jrn.Did("stale font "+filepath.Base(fontPath), fontUndo("", fontPath, oldPkgDir, fontsDir))

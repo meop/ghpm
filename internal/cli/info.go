@@ -5,6 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meop/golie/ui"
+
 	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/parallel"
 	"github.com/meop/gitbin/internal/provider"
@@ -98,23 +100,23 @@ func runInfo(cmd *cobra.Command, args []string) error {
 	// Phase 3: print everything in original argument order.
 	var hadErrors bool
 	for _, o := range outcomes {
-		sep()
-		print("info: %s", o.pkgName)
+		ui.Break()
+		ui.Out("info: %s", o.pkgName)
 		if o.localErr != nil {
-			printFail(cfg, "%s: %v", o.arg, o.localErr)
+			ui.Fail("%s: %v", o.arg, o.localErr)
 			hadErrors = true
 			continue
 		}
 
-		sep()
-		print("%s (%s)", o.arg, o.source)
+		ui.Break()
+		ui.Out("%s (%s)", o.arg, o.source)
 		if descr := ci.registry.EntryFor(o.pkgName, o.source).Descr; descr != "" {
-			print("%s", descr)
+			ui.Out("%s", descr)
 		}
-		print("%s", strings.Repeat("─", 60))
+		ui.Out("%s", strings.Repeat("─", 60))
 
 		if o.fetchErr != nil {
-			printFail(cfg, "%v", o.fetchErr)
+			ui.Fail("%v", o.fetchErr)
 			hadErrors = true
 			continue
 		}
@@ -128,12 +130,12 @@ func runInfo(cmd *cobra.Command, args []string) error {
 }
 
 func printReleaseInfo(rel provider.Release, tagTemplate string) {
-	print("  tag: %s", config.NormalizeVersion(rel.TagName))
+	ui.Out("  tag: %s", config.NormalizeVersion(rel.TagName))
 	if tagTemplate != "" {
-		print("  tag template: %s", tagTemplate)
+		ui.Out("  tag template: %s", tagTemplate)
 	}
-	print("  assets:")
+	ui.Out("  assets:")
 	for _, a := range rel.Assets {
-		print("    %-60s %d bytes", a.Name, a.Size)
+		ui.Out("    %-60s %d bytes", a.Name, a.Size)
 	}
 }

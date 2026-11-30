@@ -41,7 +41,7 @@ func chooseSource(ctx context.Context, ci *cmdInit, typed, ver string) (pickedSo
 	}
 	// a failed host is not an absent one: its failure is shown beside what the others found
 	for _, f := range out.Failed {
-		printWarn(ci.cfg, "%s: %s: %v", typed, f.Host, f.Err)
+		ui.Warn("%s: %s: %v", typed, f.Host, f.Err)
 	}
 	pick := out.Matches[0]
 	if yes {

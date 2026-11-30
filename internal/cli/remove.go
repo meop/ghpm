@@ -9,6 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meop/golie/ui"
+
 	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/shim"
 )
@@ -33,7 +35,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 	manifest := ci.manifest
 	pkgsDir, err := ci.dirs.ExtractsDir()
 	if err != nil {
-		printFail(cfg, "%v", err)
+		ui.Fail("%v", err)
 		return errSilent
 	}
 
@@ -43,25 +45,25 @@ func runRemove(cmd *cobra.Command, args []string) error {
 	}
 
 	var hadErrors bool
-	var failedItems []failedItem
+	var failedItems []ui.Failure
 	var targets []uninstallTarget
 	for _, arg := range args {
 		if isItself(arg) {
 			hadErrors = true
-			failedItems = append(failedItems, refuseItself(cfg, "remove", len(args) == 1)...)
+			failedItems = append(failedItems, refuseItself("remove", len(args) == 1)...)
 			continue
 		}
 		key := canonicalKey(arg, manifest, ci.registry)
 		pkg, ok := manifest.Extracts[key]
 		if !ok {
-			print("%s: not installed", arg)
+			ui.Out("%s: not installed", arg)
 			continue
 		}
 		targets = append(targets, uninstallTarget{key: key, pkg: pkg})
 	}
 	if len(targets) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems, args)
+			ui.Failures("package", failedItems, args, pkgOf)
 			return errSilent
 		}
 		return nil
@@ -74,7 +76,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 		rows = append(rows, []string{t.key, t.pkg.Version, t.pkg.Pin, source, strings.Join(t.pkg.Assets, ", ")})
 	}
 	colors := []func(string) string{nil, colorfn(cfg, "info"), nil, nil, nil}
-	if !gate([]string{"name", "version", "pin", "source", "assets"}, rows, colors, fmt.Sprintf("uninstall %d package(s)", len(targets))) {
+	if !ui.Gate([]string{"name", "version", "pin", "source", "assets"}, rows, colors, fmt.Sprintf("uninstall %d package(s)", len(targets))) {
 		return nil
 	}
 
@@ -90,7 +92,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 		failReason := ""
 		for shimName := range t.pkg.AllBins() {
 			if err := shim.Remove(shimName); err != nil {
-				printFail(cfg, "%s: %s: could not remove shim: %v", t.key, shimName, err)
+				ui.Fail("%s: %s: could not remove shim: %v", t.key, shimName, err)
 				if failReason == "" {
 					failReason = fmt.Sprintf("%s: could not remove shim: %v", shimName, err)
 				}
@@ -99,7 +101,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 		if fontsDir, err := userFontDir(); err == nil {
 			for fontName, fontPath := range t.pkg.AllFonts() {
 				if err := uninstallFont(fontPath, fontsDir); err != nil {
-					printFail(cfg, "%s: %s: could not remove font: %v", t.key, fontName, err)
+					ui.Fail("%s: %s: could not remove font: %v", t.key, fontName, err)
 					if failReason == "" {
 						failReason = fmt.Sprintf("%s: could not remove font: %v", fontName, err)
 					}
@@ -110,12 +112,12 @@ func runRemove(cmd *cobra.Command, args []string) error {
 			pkgPath := filepath.Join(pkgsDir, t.key)
 			if err := os.RemoveAll(pkgPath); err != nil && !os.IsNotExist(err) {
 				failReason = fmt.Sprintf("could not remove extract dir: %v", err)
-				printFail(cfg, "%s: %s", t.key, failReason)
+				ui.Fail("%s: %s", t.key, failReason)
 			}
 		}
 		if failReason != "" {
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: t.key, reason: failReason})
+			failedItems = append(failedItems, ui.Failure{Name: t.key, Reason: failReason})
 			continue
 		}
 		baseDir := filepath.Join(pkgsDir, t.key)
@@ -127,11 +129,11 @@ func runRemove(cmd *cobra.Command, args []string) error {
 	}
 
 	if successCount > 0 {
-		printPass(cfg, "uninstalled %d package(s)", successCount)
+		ui.Pass("uninstalled %d package(s)", successCount)
 	}
-	printFailedTable(cfg, "package", failedItems, args)
+	ui.Failures("package", failedItems, args, pkgOf)
 
-	if err := saveManifest(cfg, manifest); err != nil {
+	if err := saveManifest(manifest); err != nil {
 		return err
 	}
 

@@ -136,7 +136,7 @@ func TestDownloadAllAssets_RunsTightIntoTheWorkAfterIt(t *testing.T) {
 		if errs := downloadAllAssets(context.Background(), client, downloads, 5); len(errs) != 0 {
 			t.Fatalf("expected no errors, got %v", errs)
 		}
-		print("next section")
+		ui.Out("next section")
 
 		want := "pkg: asset fetching [a1]...\nnext section\n"
 		if got := buf.String(); got != want {
@@ -160,7 +160,7 @@ func TestDownloadAllAssets_RunsTightIntoTheWorkAfterIt(t *testing.T) {
 		if errs := downloadAllAssets(context.Background(), client, downloads, 5); len(errs) != 0 {
 			t.Fatalf("expected no errors, got %v", errs)
 		}
-		print("next section")
+		ui.Out("next section")
 
 		want := "next section\n"
 		if got := buf.String(); got != want {

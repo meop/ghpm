@@ -25,8 +25,8 @@ func installEnv(t *testing.T) *sourcesEnv {
 	t.Helper()
 	e := newSourcesEnv(t)
 	serveFakeMallet(t)
-	yes = true
-	t.Cleanup(func() { yes = false; skipHashCheck = false })
+	setYes(true)
+	t.Cleanup(func() { setYes(false); skipHashCheck = false })
 	ui.SetInput(strings.NewReader(strings.Repeat("\n", 20)))
 	return e
 }
@@ -152,8 +152,8 @@ func TestChooseSource_GitHubAndGitLabAreANumberedPick(t *testing.T) {
 		t.Errorf("rows in host order:\n%s", out)
 	}
 
-	yes = true
-	t.Cleanup(func() { yes = false })
+	setYes(true)
+	t.Cleanup(func() { setYes(false) })
 	if p, err := chooseSource(context.Background(), ci, "org/tool", ""); err != nil || p.source != "github.com/org/tool" {
 		t.Errorf("-y takes the first row: %+v, %v", p, err)
 	}

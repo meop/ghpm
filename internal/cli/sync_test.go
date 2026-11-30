@@ -183,7 +183,7 @@ func TestSyncBinShims_RemovesStaleWhenAllBinsGone(t *testing.T) {
 	stalePath := filepath.Join(binDir, "old")
 	writeFakeShim(t, stalePath)
 
-	installed, errs := syncBinShims(&config.Settings{}, &journal{}, t.TempDir(), map[string]string{"old": "bin/old"}, nil, false)
+	installed, errs := syncBinShims(&journal{}, t.TempDir(), map[string]string{"old": "bin/old"}, nil, false)
 	if len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
@@ -205,7 +205,7 @@ func TestSyncBinShims_RemovesOldAndCreatesNew(t *testing.T) {
 	stalePath := filepath.Join(binDir, "old")
 	writeFakeShim(t, stalePath)
 
-	installed, errs := syncBinShims(&config.Settings{}, &journal{}, t.TempDir(), map[string]string{"old": "bin/old"}, map[string]string{"new": "bin/new"}, false)
+	installed, errs := syncBinShims(&journal{}, t.TempDir(), map[string]string{"old": "bin/old"}, map[string]string{"new": "bin/new"}, false)
 	if len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
@@ -249,7 +249,7 @@ func TestSyncBinShims_ForceReplacesAForeignFile(t *testing.T) {
 	}
 	bins := map[string]string{"tool": "bin/tool"}
 
-	installed, errs := syncBinShims(&config.Settings{}, &journal{}, t.TempDir(), nil, bins, false)
+	installed, errs := syncBinShims(&journal{}, t.TempDir(), nil, bins, false)
 	if len(errs) != 1 || !strings.Contains(errs[0].err.Error(), "--force") || len(installed) != 0 {
 		t.Fatalf("expected the foreign file to stop the shim and name --force, got %v, %v", installed, errs)
 	}
@@ -257,7 +257,7 @@ func TestSyncBinShims_ForceReplacesAForeignFile(t *testing.T) {
 		t.Fatal("expected mallet not to be run over a foreign file")
 	}
 
-	installed, errs = syncBinShims(&config.Settings{}, &journal{}, t.TempDir(), nil, bins, true)
+	installed, errs = syncBinShims(&journal{}, t.TempDir(), nil, bins, true)
 	if len(errs) != 0 || installed["tool"] != "bin/tool" {
 		t.Fatalf("expected --force to stamp over the foreign file, got %v, %v", installed, errs)
 	}
@@ -275,7 +275,7 @@ func TestSyncBinShims_FailedCreateNotRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No fakeMallet staged, so shim.Create fails for every entry in newBin.
-	installed, errs := syncBinShims(&config.Settings{}, &journal{}, t.TempDir(), map[string]string{"gh": "bin/gh"}, map[string]string{"gh": "bin/gh"}, false)
+	installed, errs := syncBinShims(&journal{}, t.TempDir(), map[string]string{"gh": "bin/gh"}, map[string]string{"gh": "bin/gh"}, false)
 	if len(errs) == 0 {
 		t.Fatal("expected an error when mallet is not staged")
 	}
@@ -300,7 +300,7 @@ func TestSyncPkgFonts_UninstallsStaleWhenAllFontsGone(t *testing.T) {
 	}
 	makeFontFile(t, fontsDir, "Hack-Regular.ttf")
 
-	installed, errs, err := syncPkgFonts(&config.Settings{}, &journal{}, t.TempDir(), "", map[string]string{"hack": "Hack-Regular.ttf"}, nil)
+	installed, errs, err := syncPkgFonts(&journal{}, t.TempDir(), "", map[string]string{"hack": "Hack-Regular.ttf"}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -322,7 +322,7 @@ func TestSyncPkgFonts_NoOpWhenBothEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, errs, err := syncPkgFonts(&config.Settings{}, &journal{}, t.TempDir(), "", nil, nil)
+	_, errs, err := syncPkgFonts(&journal{}, t.TempDir(), "", nil, nil)
 	if err != nil || len(errs) != 0 {
 		t.Fatalf("expected a clean no-op, got errs=%v err=%v", errs, err)
 	}
@@ -338,7 +338,7 @@ func TestSyncPkgFonts_FailedInstallNotRecorded(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "xdg-data"))
 
 	// No source file exists at pkgDir/Missing.ttf, so installFont's copy fails.
-	installed, errs, err := syncPkgFonts(&config.Settings{}, &journal{}, t.TempDir(), "", nil, map[string]string{"missing": "Missing.ttf"})
+	installed, errs, err := syncPkgFonts(&journal{}, t.TempDir(), "", nil, map[string]string{"missing": "Missing.ttf"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

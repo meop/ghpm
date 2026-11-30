@@ -130,6 +130,15 @@ func needsShimRenamePrompt(pkgName string, selected []asset.BinCandidate) bool {
 	return false
 }
 
+// applyFlags hands ui the run-wide state the flags set.
+func applyFlags() {
+	ui.SetNonInteractive(nonInteractive)
+	ui.SetVerbose(verbose)
+	ui.SetAssumeYes(yes)
+	ui.SetPreview(dryRun)
+	ui.SetNames(ui.NamesFlags(longNames, shortNames))
+}
+
 func NewRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "gitbin [flags] [command]",
@@ -141,8 +150,7 @@ func NewRootCmd() *cobra.Command {
 			return nil
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			ui.SetNonInteractive(nonInteractive)
-			ui.SetVerbose(verbose)
+			applyFlags()
 			return nil
 		},
 	}

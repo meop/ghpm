@@ -80,8 +80,8 @@ func TestRunFind_WordStart(t *testing.T) {
 // the start of either.
 func TestRunRemove_ByAlias(t *testing.T) {
 	withHome(t)
-	yes = true
-	defer func() { yes = false }()
+	setYes(true)
+	defer func() { setYes(false) }()
 	writeRegistryTOML(t, aliasedRegistry)
 	manifest := func() *config.Manifest {
 		return &config.Manifest{

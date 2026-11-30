@@ -17,6 +17,7 @@ import (
 	"github.com/meop/gitbin/internal/provider"
 	"github.com/meop/gitbin/internal/shim"
 	"github.com/meop/golie/manifest"
+	"github.com/meop/golie/ui"
 )
 
 func newAddCmd() *cobra.Command {
@@ -99,21 +100,21 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 	var resolved []jobWithRelease
 	var hadErrors bool
-	var failedItems []failedItem
+	var failedItems []ui.Failure
 
 	for _, arg := range args {
 		pkgName, ver, pinned := config.ParseVersionSuffix(arg)
 
 		if pkgName == binGitbin {
 			hadErrors = true
-			failedItems = append(failedItems, refuseItself(cfg, "add", len(args) == 1)...)
+			failedItems = append(failedItems, refuseItself("add", len(args) == 1)...)
 			continue
 		}
 		pick, err := chooseSource(ctx, ci, pkgName, ver)
 		if err != nil {
-			printFail(cfg, "%s: %v", pkgName, err)
+			ui.Fail("%s: %v", pkgName, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: pkgName, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: pkgName, Reason: err.Error()})
 			continue
 		}
 		// an alias is another way to say a name, never another name to install under
@@ -121,27 +122,27 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		source := pick.source
 		if pkgName == binGitbin {
 			hadErrors = true
-			failedItems = append(failedItems, refuseItself(cfg, "add", len(args) == 1)...)
+			failedItems = append(failedItems, refuseItself("add", len(args) == 1)...)
 			continue
 		}
 
 		partialJob := installJob{name: pkgName, version: ver, pinned: pinned}
 		if entry, exists := manifest.Extracts[partialJob.key()]; exists {
-			print("%s: already added → %s, [gitbin renew] puts a fresh copy back", pkgName, entry.Version)
+			ui.Out("%s: already added → %s, [gitbin renew] puts a fresh copy back", pkgName, entry.Version)
 			continue
 		}
 		if !pinned {
 			if existing, found := manifest.FindBySource(source); found && existing != pkgName {
-				print("%s: already added as %s", pkgName, existing)
+				ui.Out("%s: already added as %s", pkgName, existing)
 				continue
 			}
 		}
 
 		rel, err := releaseOf(ctx, client, pick, ver)
 		if err != nil {
-			printFail(cfg, "%s: %v", pkgName, err)
+			ui.Fail("%s: %v", pkgName, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: pkgName, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: pkgName, Reason: err.Error()})
 			continue
 		}
 
@@ -153,7 +154,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 	if len(resolved) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems, args)
+			ui.Failures("package", failedItems, args, pkgOf)
 			return errSilent
 		}
 		return nil
@@ -166,7 +167,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	for _, r := range resolved {
 		introRows = append(introRows, []string{r.job.key(), config.NormalizeVersion(r.release.TagName), r.job.pin(), r.job.source})
 	}
-	if !gate([]string{"name", "version", "pin", "source"}, introRows, []func(string) string{nil, colorfn(cfg, "new"), nil, nil}, fmt.Sprintf("add %d package(s)", len(resolved))) {
+	if !ui.Gate([]string{"name", "version", "pin", "source"}, introRows, []func(string) string{nil, colorfn(cfg, "new"), nil, nil}, fmt.Sprintf("add %d package(s)", len(resolved))) {
 		return nil
 	}
 
@@ -176,9 +177,9 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	for _, r := range resolved {
 		ac, err := asset.SelectAssetAuto(r.release.Assets, cfg, "", r.job.name)
 		if err != nil {
-			printFail(cfg, "%s: %v", r.job.name, err)
+			ui.Fail("%s: %v", r.job.name, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: r.job.name, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: r.job.name, Reason: err.Error()})
 			continue
 		}
 		// A first-time add always confirms the asset, even an unambiguous top
@@ -193,16 +194,16 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			continue
 		}
 		if err != nil {
-			printFail(cfg, "%s: %v", r.job.name, err)
+			ui.Fail("%s: %v", r.job.name, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: r.job.name, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: r.job.name, Reason: err.Error()})
 			continue
 		}
 		chosens, err = withChecksums(ctx, client, r.job.source, r.release, chosens)
 		if err != nil {
-			printFail(cfg, "%s: %v", r.job.name, err)
+			ui.Fail("%s: %v", r.job.name, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: r.job.name, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: r.job.name, Reason: err.Error()})
 			continue
 		}
 		r.chosens = chosens
@@ -211,7 +212,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 	if len(ready) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems, args)
+			ui.Failures("package", failedItems, args, pkgOf)
 			return errSilent
 		}
 		return nil
@@ -225,9 +226,9 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	for i, r := range ready {
 		cacheDir, err := dirs.ReleaseDir(r.job.source, r.release.TagName)
 		if err != nil {
-			printFail(cfg, "%s: %v", r.job.name, err)
+			ui.Fail("%s: %v", r.job.name, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: r.job.name, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: r.job.name, Reason: err.Error()})
 			continue
 		}
 		cacheDirs[i] = cacheDir
@@ -246,9 +247,9 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			continue
 		}
 		if err, failed := downloadErrs[i]; failed {
-			printFail(cfg, "%s: %v", r.job.name, err)
+			ui.Fail("%s: %v", r.job.name, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: r.job.name, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: r.job.name, Reason: err.Error()})
 			continue
 		}
 		installTasks = append(installTasks, parallel.Task[installTaskResult]{
@@ -275,9 +276,9 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 	for _, res := range installResults {
 		if res.Err != nil {
-			printFail(cfg, "%s: %v", res.Name, res.Err)
+			ui.Fail("%s: %v", res.Name, res.Err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: res.Name, reason: res.Err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: res.Name, Reason: res.Err.Error()})
 			continue
 		}
 		tr := res.Value
@@ -285,9 +286,9 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 		if len(tr.bins) == 0 && len(tr.fonts) == 0 {
 			reason := fmt.Sprintf("no binaries or fonts found in %s", strings.Join(assetNames(r.chosens), ", "))
-			printFail(cfg, "%s: %s", r.job.name, reason)
+			ui.Fail("%s: %s", r.job.name, reason)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: r.job.name, reason: reason})
+			failedItems = append(failedItems, ui.Failure{Name: r.job.name, Reason: reason})
 			continue
 		}
 
@@ -308,9 +309,9 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			}
 			selectedBin, declined, skip, err := selectAndNameBins(tr.bins, key, r.job.name, pinned, reserved)
 			if err != nil {
-				printFail(cfg, "%s: %v", r.job.name, err)
+				ui.Fail("%s: %v", r.job.name, err)
 				hadErrors = true
-				failedItems = append(failedItems, failedItem{name: r.job.name, reason: err.Error()})
+				failedItems = append(failedItems, ui.Failure{Name: r.job.name, Reason: err.Error()})
 				continue
 			}
 			if skip {
@@ -334,9 +335,9 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			}
 			selectedFont, declined, skip, err := selectAndNameFonts(tr.fonts, r.job.name, fontReserved)
 			if err != nil {
-				printFail(cfg, "%s: %v", r.job.name, err)
+				ui.Fail("%s: %v", r.job.name, err)
 				hadErrors = true
-				failedItems = append(failedItems, failedItem{name: r.job.name, reason: err.Error()})
+				failedItems = append(failedItems, ui.Failure{Name: r.job.name, Reason: err.Error()})
 				continue
 			}
 			if skip {
@@ -371,7 +372,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 	if len(shimPlans) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems, args)
+			ui.Failures("package", failedItems, args, pkgOf)
 			return errSilent
 		}
 		return nil
@@ -395,7 +396,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		for i, r := range tableRows {
 			rows[i] = []string{r.pkg, r.version, r.artifact, r.target}
 		}
-		printTable([]string{"name", "version", "artifact", "target"}, rows, nil)
+		ui.Table([]string{"name", "version", "artifact", "target"}, rows, nil)
 	}
 	totalBins := len(tableRows) - totalFonts
 	var confirmMsg string
@@ -407,7 +408,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	default:
 		confirmMsg = fmt.Sprintf("install %d font(s)", totalFonts)
 	}
-	if !promptConfirm(confirmMsg) {
+	if !ui.Confirm(confirmMsg) {
 		if hadErrors {
 			return errSilent
 		}
@@ -426,10 +427,10 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		oldPkgDir := oldRoot(keyDir)
 		placed, err := installVersion(jrn, extractResult{pkgDir: p.pkgDir, stageDir: p.stageDir, versionDir: p.versionDir}, p.version)
 		if err != nil {
-			rollbackPkg(cfg, jrn, p.jobName)
-			printFail(cfg, "%s: %v", p.jobName, err)
+			rollbackPkg(jrn, p.jobName)
+			ui.Fail("%s: %v", p.jobName, err)
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: p.jobName, reason: err.Error()})
+			failedItems = append(failedItems, ui.Failure{Name: p.jobName, Reason: err.Error()})
 			continue
 		}
 
@@ -437,8 +438,8 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		installedBin, installedFont, failed, failReason := applyShimPlan(p, force, jrn, existing, oldPkgDir, shim.Create, ensureFontDir, installFont)
 		if failed {
 			hadErrors = true
-			failedItems = append(failedItems, failedItem{name: p.jobName, reason: failReason})
-			rollbackPkg(cfg, jrn, p.jobName)
+			failedItems = append(failedItems, ui.Failure{Name: p.jobName, Reason: failReason})
+			rollbackPkg(jrn, p.jobName)
 			continue
 		}
 		manifest.Sources[p.jobName] = p.source
@@ -453,15 +454,15 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			BinDeclined:  asset.TemplatizeAll(p.binDeclined, p.assetVersion, p.jobName),
 			FontDeclined: p.fontDeclined,
 		}
-		prune(cfg, p.jobName, keyDir)
+		prune(p.jobName, keyDir)
 		successCount++
 	}
 	if successCount > 0 {
-		printPass(cfg, "installed %d package(s)", successCount)
+		ui.Pass("installed %d package(s)", successCount)
 	}
-	printFailedTable(cfg, "package", failedItems, args)
+	ui.Failures("package", failedItems, args, pkgOf)
 
-	if err := saveManifest(cfg, manifest); err != nil {
+	if err := saveManifest(manifest); err != nil {
 		return err
 	}
 
@@ -487,7 +488,7 @@ func applyShimPlan(
 		binDir, binName := parseBinPath(binsKey)
 		jrn.Did("shim "+shimName, shimUndo(shimName))
 		if err := createShim(shimName, binName, p.pkgDir, binDir, force); err != nil {
-			printFail(nil, "%s: %s: could not create shim: %v", p.jobName, shimName, err)
+			ui.Fail("%s: %s: could not create shim: %v", p.jobName, shimName, err)
 			failed = true
 			if failReason == "" {
 				failReason = fmt.Sprintf("%s: could not create shim: %v", shimName, err)
@@ -501,7 +502,7 @@ func applyShimPlan(
 	if len(p.font) > 0 {
 		fontsDir, err := ensureFontDirFn()
 		if err != nil {
-			printFail(nil, "%s: font dir: %v", p.jobName, err)
+			ui.Fail("%s: font dir: %v", p.jobName, err)
 			failed = true
 			if failReason == "" {
 				failReason = fmt.Sprintf("font dir: %v", err)
@@ -516,7 +517,7 @@ func applyShimPlan(
 				srcPath := filepath.Join(p.placedDir, filepath.FromSlash(p.font[fontName]))
 				jrn.Did("font "+fontName, fontUndo(p.font[fontName], prev.Font[fontName], oldPkgDir, fontsDir))
 				if err := installFontFn(srcPath, fontsDir); err != nil {
-					printFail(nil, "%s: %s: could not install font: %v", p.jobName, fontName, err)
+					ui.Fail("%s: %s: could not install font: %v", p.jobName, fontName, err)
 					failed = true
 					if failReason == "" {
 						failReason = fmt.Sprintf("%s: could not install font: %v", fontName, err)

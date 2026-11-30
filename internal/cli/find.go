@@ -7,6 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/meop/golie/ui"
+
 	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/resolve"
 )
@@ -63,7 +65,7 @@ func runFind(cmd *cobra.Command, args []string) error {
 	}
 	registry := ci.registry
 	if len(registry.Pkgs) == 0 && !onHosts {
-		print("no registry packages cached")
+		ui.Out("no registry packages cached")
 		return nil
 	}
 
@@ -75,7 +77,8 @@ func runFind(cmd *cobra.Command, args []string) error {
 			}
 		}
 		names := matchNames(all)
-		if printNameList(names) {
+		if ui.NamesOnly() {
+			ui.Names(names)
 			return nil
 		}
 		printMatchTable(all)
@@ -83,9 +86,9 @@ func runFind(cmd *cobra.Command, args []string) error {
 	}
 
 	for _, term := range args {
-		sep()
+		ui.Break()
 		if len(args) > 1 {
-			print("find: %s", term)
+			ui.Out("find: %s", term)
 		}
 
 		if strings.Contains(term, "/") {
@@ -103,12 +106,13 @@ func runFind(cmd *cobra.Command, args []string) error {
 		}
 
 		if len(matches) == 0 {
-			print("no registry packages matching %q, name it as org/project to look on the hosts", term)
+			ui.Out("no registry packages matching %q, name it as org/project to look on the hosts", term)
 			continue
 		}
 
 		names := matchNames(matches)
-		if printNameList(names) {
+		if ui.NamesOnly() {
+			ui.Names(names)
 			continue
 		}
 		printMatchTable(matches)
@@ -123,7 +127,7 @@ func runFind(cmd *cobra.Command, args []string) error {
 func findPath(ctx context.Context, ci *cmdInit, term string) {
 	out, err := ci.resolver.Find(ctx, term)
 	if err != nil {
-		printFail(nil, "%s: %v", term, err)
+		ui.Fail("%s: %v", term, err)
 		return
 	}
 	if len(out.Results) == 0 {
@@ -132,11 +136,13 @@ func findPath(ctx context.Context, ci *cmdInit, term string) {
 			matches = append(matches, newRegistryMatch(m.Name, ci.registry.EntryFor(m.Name, m.Source)))
 		}
 		if len(matches) == 0 {
-			print("%s", noMatch(term, out))
+			ui.Out("%s", noMatch(term, out))
 			return
 		}
 		names := matchNames(matches)
-		if !printNameList(names) {
+		if ui.NamesOnly() {
+			ui.Names(names)
+		} else {
 			printMatchTable(matches)
 		}
 		return
@@ -154,13 +160,14 @@ func findPath(ctx context.Context, ci *cmdInit, term string) {
 		}
 		rows[i] = []string{r.Host, r.Source, result}
 	}
-	if printNameList(names) {
+	if ui.NamesOnly() {
+		ui.Names(names)
 		return
 	}
 	if out.Note != "" {
-		print("%s", out.Note)
+		ui.Out("%s", out.Note)
 	}
-	printTable([]string{"host", "source", "result"}, rows, nil)
+	ui.Table([]string{"host", "source", "result"}, rows, nil)
 }
 
 // printMatchTable renders the registry table, dropping the aliases and descr
@@ -188,7 +195,7 @@ func printMatchTable(matches []registryMatch) {
 			rows[i] = append(rows[i], m.descr)
 		}
 	}
-	printTable(headers, rows, nil)
+	ui.Table(headers, rows, nil)
 }
 
 // matchNames are the names of matches, which are in name order, each once.

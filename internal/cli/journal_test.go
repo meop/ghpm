@@ -121,7 +121,7 @@ func TestPrune_KeepsOnlyTheVersionFileAndItsVersion(t *testing.T) {
 	if err := pointer.Point(filepath.Join(keyDir, "version"), filepath.Join(keyDir, "2.0.0")); err != nil {
 		t.Fatal(err)
 	}
-	prune(&config.Settings{}, "tool", keyDir)
+	prune("tool", keyDir)
 	entries, err := os.ReadDir(keyDir)
 	if err != nil {
 		t.Fatal(err)
@@ -272,7 +272,7 @@ func TestSyncBinShims_RollbackRestoresShimAfterFailedCreate(t *testing.T) {
 	// target does.
 	jrn := &journal{}
 	name := exeName("pwsh")
-	installed, errs := syncBinShims(&config.Settings{}, jrn, filepath.Join(extracts, "pwsh"),
+	installed, errs := syncBinShims(jrn, filepath.Join(extracts, "pwsh"),
 		map[string]string{name: "pwsh"}, map[string]string{name: "pwsh"}, false)
 	if len(errs) == 0 {
 		t.Fatal("expected the create to fail with no mallet staged")
