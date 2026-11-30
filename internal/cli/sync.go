@@ -222,6 +222,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	// package drops out here and simply never reaches the final table.
 	var ready []syncJob
 	for _, o := range outdated {
+		ui.StepEnd()
 		rel, err := provider.ReleaseAt(ctx, client, o.source, o.latestTag, ci.registry.SpecFor(pkgBaseName(o.key), o.source))
 		if err != nil {
 			ui.Fail("%s: %v", o.key, err)
@@ -296,6 +297,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 			})
 		}
 	}
+	ui.StepEnd()
 	downloadErrs := downloadAllAssets(ctx, client, downloads, cfg.NumParallel)
 
 	syncTasks := make([]parallel.Task[syncTaskResult], 0, len(ready))
@@ -323,6 +325,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 
 	updated := 0
 	for _, res := range parallel.Run(cmd.Context(), syncTasks, cfg.NumParallel) {
+		ui.StepEnd()
 		if res.Err != nil {
 			ui.Fail("%s: %v", res.Name, res.Err)
 			hadErrors = true

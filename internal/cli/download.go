@@ -123,6 +123,7 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	// package drops out.
 	var ready []dlJob
 	for _, p := range pending {
+		ui.StepEnd()
 		chosen, err := asset.PromptFromCandidates(p.ac, p.job.name)
 		if errors.Is(err, asset.ErrSkip) {
 			continue
@@ -177,6 +178,7 @@ func runDownload(cmd *cobra.Command, args []string) error {
 			cacheDir: dest, displayName: r.name, asset: r.chosen,
 		})
 	}
+	ui.StepEnd()
 	downloadErrs := downloadAllAssets(ctx, client, downloads, cfg.NumParallel)
 
 	successCount := 0

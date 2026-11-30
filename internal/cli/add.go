@@ -103,6 +103,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	var failedItems []ui.Failure
 
 	for _, arg := range args {
+		ui.StepEnd()
 		pkgName, ver, pinned := config.ParseVersionSuffix(arg)
 
 		if pkgName == binGitbin {
@@ -239,6 +240,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			})
 		}
 	}
+	ui.StepEnd()
 	downloadErrs := downloadAllAssets(ctx, client, downloads, cfg.NumParallel)
 
 	installTasks := make([]parallel.Task[installTaskResult], 0, len(ready))
@@ -275,6 +277,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	var shimPlans []shimPlan
 
 	for _, res := range installResults {
+		ui.StepEnd()
 		if res.Err != nil {
 			ui.Fail("%s: %v", res.Name, res.Err)
 			hadErrors = true

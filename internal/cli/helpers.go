@@ -330,9 +330,9 @@ func sameKeySetFold(newKeys, oldKeys []string) (recase map[string]string, ok boo
 
 // selectAndNameBins runs a fresh bin selection + naming pass, shared by add and by
 // sync when a package's discovered binary set has changed. It prompts for which
-// bins to shim (unless there is a single candidate), prints each chosen bin,
-// proposes shim names, and prompts for renames exactly as add does — a prior shim
-// name is never reused silently. It returns the shimName→binKey map, the declined
+// bins to shim (unless there is a single candidate), proposes shim names,
+// prompts for renames exactly as add does — a prior shim name is never reused
+// silently — and then prints each chosen bin, as fonts do after theirs. It returns the shimName→binKey map, the declined
 // bin keys (every discovered key not selected, for the manifest), and skip=true
 // when the user aborted the package.
 func selectAndNameBins(bins []asset.BinCandidate, manifestKey, pkgName string, pinned bool, reserved map[string]string) (bin map[string]string, declined []string, skip bool, err error) {
@@ -349,7 +349,6 @@ func selectAndNameBins(bins []asset.BinCandidate, manifestKey, pkgName string, p
 	rawKeys := make([]string, len(selected))
 	proposed := proposedShimNames(manifestKey, selected)
 	for i, s := range selected {
-		ui.Out("%s: bin found [%s]", pkgName, s.Key())
 		rawKeys[i] = s.Key()
 	}
 	shimNames := proposed
@@ -368,6 +367,7 @@ func selectAndNameBins(bins []asset.BinCandidate, manifestKey, pkgName string, p
 	bin = make(map[string]string, len(selected))
 	for i, s := range selected {
 		bin[shimNames[i]] = s.Key()
+		ui.Out("%s: bin found [%s]", pkgName, s.Key())
 	}
 	return bin, declinedKeys(binKeys(bins), bin), false, nil
 }

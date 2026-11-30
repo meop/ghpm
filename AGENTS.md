@@ -623,7 +623,11 @@ and what failed (the failed table); each item's block in a per-item listing (`fi
   Breaks collapse), no trailing blank (a Break with nothing after it never prints).
 - Because of this, you can call `ui.Break()` at the **top of any per-item loop** unconditionally — even iterations that
   print nothing are safe (no stray or double blank). This is the normal way to blank-separate per-package blocks;
-  `add`/`sync`/`info`/`find` all do it.
+  `info`/`find` do it.
+- A per-package loop that may prompt (`add`/`sync`/`download`'s asset picks, and their bins and fonts) calls
+  `ui.StepEnd()` at the top instead, and once more before the downloads: after an answer, the next package (or the
+  downloads) is a new step and starts after a blank, while packages that ask nothing stay one tight block. A confirm's
+  answer does not count, since what it lets through is its own step.
 - Blank lines appear only where code calls `Break()`. There is no "Enter provides separation" reset to manage anymore.
 - **Prompts**: `ui.Prompt(body)` asks for a prompt's blank (`Break`), and so does every `ui.Menu`, so a menu shown again
   inside one prompt ("show more") gets its own. Do **not** hand-roll prompt spacing with `Break()` at call sites — route
