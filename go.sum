@@ -64,6 +64,8 @@ github.com/mattn/go-isatty v0.0.24 h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsRe
 github.com/mattn/go-isatty v0.0.24/go.mod h1:nMCL3Zebbrt45jsMDgnfIwz6ydEQApk5oEI3HqDio6A=
 github.com/meop/golie v0.14.0 h1:8dRuuacOcbomwkWAFzZodk5+rhC0g6fR3vxDB/aHO+w=
 github.com/meop/golie v0.14.0/go.mod h1:aBUQ2JG6oIQ78WJ13tQOqs96ydT7Y+A8aTaI9lvrsxQ=
+github.com/meop/golie v0.15.0 h1:wHcslMuRVaBwkxR4flL/fzZ9v58Ljajcu4IvyMen9tg=
+github.com/meop/golie v0.15.0/go.mod h1:aBUQ2JG6oIQ78WJ13tQOqs96ydT7Y+A8aTaI9lvrsxQ=
 github.com/muesli/termenv v0.16.0 h1:S5AlUN9dENB57rsbnkPyfdGuWIlkmzJjbFf0Tf5FWUc=
 github.com/muesli/termenv v0.16.0/go.mod h1:ZRfOIKPFDYQoDFF4Olj7/QJbW60Ol/kL1pU3VfY/Cnk=
 github.com/pierrec/lz4/v4 v4.1.27 h1:+PhzhWDrjRj89TH2sw43nE3+4+W8lSxIuQadEHZyjUk=
