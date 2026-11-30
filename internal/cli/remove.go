@@ -61,7 +61,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 	}
 	if len(targets) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems)
+			printFailedTable(cfg, "package", failedItems, args)
 			return errSilent
 		}
 		return nil
@@ -129,7 +129,7 @@ func runRemove(cmd *cobra.Command, args []string) error {
 	if successCount > 0 {
 		printPass(cfg, "uninstalled %d package(s)", successCount)
 	}
-	printFailedTable(cfg, "package", failedItems)
+	printFailedTable(cfg, "package", failedItems, args)
 
 	if err := saveManifest(cfg, manifest); err != nil {
 		return err

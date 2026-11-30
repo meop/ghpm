@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -316,7 +317,7 @@ func TestPrintFailedTable(t *testing.T) {
 		ui.SetOutput(&buf)
 		t.Cleanup(func() { ui.SetOutput(os.Stdout) })
 
-		printFailedTable(nil, "package", nil)
+		printFailedTable(nil, "package", nil, nil)
 
 		if got := buf.String(); got != "" {
 			t.Errorf("got %q, want empty output", got)
@@ -331,7 +332,7 @@ func TestPrintFailedTable(t *testing.T) {
 		printFailedTable(nil, "package", []failedItem{
 			{name: "pwsh", reason: "resource busy"},
 			{name: "deno", reason: "file locked"},
-		})
+		}, nil)
 
 		out := buf.String()
 		if !strings.Contains(out, "✗ 2 package(s) failed") {
@@ -357,7 +358,7 @@ func TestPrintFailedTable(t *testing.T) {
 		t.Cleanup(func() { ui.SetOutput(os.Stdout) })
 
 		printPass(nil, "installed 1 package(s)")
-		printFailedTable(nil, "package", []failedItem{{name: "deno", reason: "file locked"}})
+		printFailedTable(nil, "package", []failedItem{{name: "deno", reason: "file locked"}}, nil)
 
 		out := buf.String()
 		if !strings.Contains(out, "package(s)\n\n✗ 1 package(s) failed") {
@@ -370,7 +371,7 @@ func TestPrintFailedTable(t *testing.T) {
 		ui.SetOutput(&buf)
 		t.Cleanup(func() { ui.SetOutput(os.Stdout) })
 
-		printFailedTable(nil, "package", []failedItem{{name: "deno", reason: "file locked"}})
+		printFailedTable(nil, "package", []failedItem{{name: "deno", reason: "file locked"}}, nil)
 
 		out := buf.String()
 		if strings.HasPrefix(out, "\n") {
@@ -383,7 +384,7 @@ func TestPrintFailedTable(t *testing.T) {
 		ui.SetOutput(&buf)
 		t.Cleanup(func() { ui.SetOutput(os.Stdout) })
 
-		printFailedTable(nil, "package", []failedItem{{name: "deno", reason: "file locked"}})
+		printFailedTable(nil, "package", []failedItem{{name: "deno", reason: "file locked"}}, nil)
 		print("same step")
 		sep()
 		print("next step")
@@ -399,7 +400,7 @@ func TestPrintFailedTable(t *testing.T) {
 		ui.SetOutput(&buf)
 		t.Cleanup(func() { ui.SetOutput(os.Stdout) })
 
-		printFailedTable(nil, "package", []failedItem{{name: "deno", reason: "file locked"}})
+		printFailedTable(nil, "package", []failedItem{{name: "deno", reason: "file locked"}}, nil)
 
 		out := buf.String()
 		if strings.HasSuffix(out, "\n\n") {
@@ -564,5 +565,19 @@ func TestSelectAndNameBins_YesStillAsksWhichExecutables(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "choose bin(s)") {
 		t.Errorf("the picker was shown:\n%s", buf.String())
+	}
+}
+
+// failures come in the order the packages were typed, a pinned key by its package
+func TestArgRank_KeepsTypedOrder(t *testing.T) {
+	args := []string{"yq", "codex", "jq@1.7"}
+	items := []failedItem{{name: "codex"}, {name: "jq@1.7"}, {name: "yq"}, {name: "other"}}
+	slices.SortStableFunc(items, func(a, b failedItem) int { return argRank(args, a.name) - argRank(args, b.name) })
+	var got []string
+	for _, it := range items {
+		got = append(got, it.name)
+	}
+	if want := []string{"yq", "codex", "jq@1.7", "other"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

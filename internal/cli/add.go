@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -152,7 +153,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 	if len(resolved) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems)
+			printFailedTable(cfg, "package", failedItems, args)
 			return errSilent
 		}
 		return nil
@@ -210,7 +211,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 	if len(ready) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems)
+			printFailedTable(cfg, "package", failedItems, args)
 			return errSilent
 		}
 		return nil
@@ -370,7 +371,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 	if len(shimPlans) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems)
+			printFailedTable(cfg, "package", failedItems, args)
 			return errSilent
 		}
 		return nil
@@ -380,21 +381,16 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	var tableRows []installRow
 	totalFonts := 0
 	for _, p := range shimPlans {
-		for shimName, binKey := range p.bin {
-			tableRows = append(tableRows, installRow{p.key, p.version, binKey, shimName})
+		// packages in the order they were asked for; a package's own bins and fonts by name
+		for _, shimName := range slices.Sorted(maps.Keys(p.bin)) {
+			tableRows = append(tableRows, installRow{p.key, p.version, p.bin[shimName], shimName})
 		}
-		for fontName, fontPath := range p.font {
-			tableRows = append(tableRows, installRow{p.key, p.version, fontPath, fontName})
+		for _, fontName := range slices.Sorted(maps.Keys(p.font)) {
+			tableRows = append(tableRows, installRow{p.key, p.version, p.font[fontName], fontName})
 			totalFonts++
 		}
 	}
 	if len(tableRows) > 0 {
-		slices.SortFunc(tableRows, func(a, b installRow) int {
-			if c := strings.Compare(a.pkg, b.pkg); c != 0 {
-				return c
-			}
-			return strings.Compare(a.target, b.target)
-		})
 		rows := make([][]string, len(tableRows))
 		for i, r := range tableRows {
 			rows[i] = []string{r.pkg, r.version, r.artifact, r.target}
@@ -463,7 +459,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	if successCount > 0 {
 		printPass(cfg, "installed %d package(s)", successCount)
 	}
-	printFailedTable(cfg, "package", failedItems)
+	printFailedTable(cfg, "package", failedItems, args)
 
 	if err := saveManifest(cfg, manifest); err != nil {
 		return err

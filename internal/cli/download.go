@@ -100,7 +100,7 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	}
 	if len(pending) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "asset", failedItems)
+			printFailedTable(cfg, "asset", failedItems, args)
 			return errSilent
 		}
 		return nil
@@ -144,7 +144,7 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	}
 	if len(ready) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "asset", failedItems)
+			printFailedTable(cfg, "asset", failedItems, args)
 			return errSilent
 		}
 		return nil
@@ -199,7 +199,7 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	if successCount > 0 {
 		printPass(cfg, "downloaded %d asset(s)", successCount)
 	}
-	printFailedTable(cfg, "asset", failedItems)
+	printFailedTable(cfg, "asset", failedItems, args)
 
 	if hadErrors {
 		return errSilent

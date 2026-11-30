@@ -89,13 +89,19 @@ type failedItem struct {
 // place — the table — that's guaranteed to still be on screen when the run
 // ends. noun is singular ("package", "component", "asset"). It is a step of
 // its own, so it asks for its blank before it, none when nothing has printed
-// yet, and none after: a step after it asks for its own.
-func printFailedTable(cfg *config.Settings, noun string, items []failedItem) {
+// yet, and none after: a step after it asks for its own. order is the names as
+// the user typed them, which the rows keep; with none (a run over the whole
+// manifest) the rows are by name.
+func printFailedTable(cfg *config.Settings, noun string, items []failedItem, order []string) {
 	if len(items) == 0 {
 		return
 	}
 	sorted := slices.Clone(items)
-	slices.SortFunc(sorted, func(a, b failedItem) int { return strings.Compare(a.name, b.name) })
+	if len(order) == 0 {
+		slices.SortFunc(sorted, func(a, b failedItem) int { return strings.Compare(a.name, b.name) })
+	} else {
+		slices.SortStableFunc(sorted, func(a, b failedItem) int { return argRank(order, a.name) - argRank(order, b.name) })
+	}
 	sep()
 	printFail(cfg, "%d %s(s) failed", len(sorted), noun)
 	rows := make([][]string, len(sorted))
@@ -828,4 +834,19 @@ func expandBinKeys(pkg config.PackageEntry, found []string, version string) (bin
 		declined = append(declined, expand(key))
 	}
 	return bin, declined
+}
+
+// argRank is where name comes in args, as typed or by its package ("rg@15"
+// typed as "rg@15" or "rg"); after them all when it is none of them
+func argRank(args []string, name string) int {
+	if i := slices.Index(args, name); i >= 0 {
+		return i
+	}
+	base, _, _ := config.ParseVersionSuffix(name)
+	for i, a := range args {
+		if b, _, _ := config.ParseVersionSuffix(a); b == base {
+			return i
+		}
+	}
+	return len(args)
 }

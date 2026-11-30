@@ -105,7 +105,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 	}
 	if len(targets) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems)
+			printFailedTable(cfg, "package", failedItems, args)
 			return errSilent
 		}
 		return nil
@@ -184,7 +184,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 			print(msgAllUpToDate)
 		}
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems)
+			printFailedTable(cfg, "package", failedItems, args)
 			return errSilent
 		}
 		return nil
@@ -267,7 +267,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 
 	if len(ready) == 0 {
 		if hadErrors {
-			printFailedTable(cfg, "package", failedItems)
+			printFailedTable(cfg, "package", failedItems, args)
 			return errSilent
 		}
 		return nil
@@ -521,7 +521,7 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 			printPass(cfg, "updated %d package(s)", updated)
 		}
 	}
-	printFailedTable(cfg, "package", failedItems)
+	printFailedTable(cfg, "package", failedItems, args)
 
 	if err := saveManifest(cfg, manifest); err != nil {
 		return err

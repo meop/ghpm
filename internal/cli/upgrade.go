@@ -62,7 +62,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 
 	failed := func(err error) error {
 		printFail(cfg, "%s: %v", binGitbin, err)
-		printFailedTable(cfg, "component", []failedItem{{name: binGitbin, reason: err.Error()}})
+		printFailedTable(cfg, "component", []failedItem{{name: binGitbin, reason: err.Error()}}, nil)
 		return errSilent
 	}
 
