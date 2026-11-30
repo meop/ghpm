@@ -332,7 +332,8 @@ func sameKeySetFold(newKeys, oldKeys []string) (recase map[string]string, ok boo
 // sync when a package's discovered binary set has changed. It prompts for which
 // bins to shim (unless there is a single candidate), proposes shim names,
 // prompts for renames exactly as add does — a prior shim name is never reused
-// silently — and then prints each chosen bin, as fonts do after theirs. It returns the shimName→binKey map, the declined
+// silently. It prints nothing of its own: add's table shows what was chosen,
+// and sync says what it linked. It returns the shimName→binKey map, the declined
 // bin keys (every discovered key not selected, for the manifest), and skip=true
 // when the user aborted the package.
 func selectAndNameBins(bins []asset.BinCandidate, manifestKey, pkgName string, pinned bool, reserved map[string]string) (bin map[string]string, declined []string, skip bool, err error) {
@@ -367,7 +368,6 @@ func selectAndNameBins(bins []asset.BinCandidate, manifestKey, pkgName string, p
 	bin = make(map[string]string, len(selected))
 	for i, s := range selected {
 		bin[shimNames[i]] = s.Key()
-		ui.Out("%s: bin found [%s]", pkgName, s.Key())
 	}
 	return bin, declinedKeys(binKeys(bins), bin), false, nil
 }
@@ -394,14 +394,6 @@ func selectAndNameFonts(fonts []asset.FontCandidate, pkgName string, reserved ma
 	}
 	if promptErr != nil {
 		return nil, nil, false, promptErr
-	}
-	names := make([]string, 0, len(named))
-	for name := range named {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		ui.Out("%s: font found [%s]", pkgName, name)
 	}
 	return named, declinedKeys(fontKeys(fonts), named), false, nil
 }

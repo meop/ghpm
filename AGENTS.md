@@ -613,8 +613,8 @@ The rule is the same, word for word, in golie, gitbin, goup, shire, wut and wut-
 
 Here: everything prints through golie's `ui`, with no wrapper of gitbin's between, and the root command hands it what
 `--yes`, `--dry-run`, `--verbose` and the name flags set. The steps are the ones in **Flow model**: what was asked for,
-the gate (its table, then its confirm), the work (downloads, bins and fonts found, shims, the `✓` line that closes it),
-and what failed (the failed table); each item's block in a per-item listing (`find`, `info`) is one too.
+the gate (its table, then its confirm), the work (downloads, sync's bins and fonts found, shims, the `✓` line that
+closes it), and what failed (the failed table); each item's block in a per-item listing (`find`, `info`) is one too.
 
 ### How
 
@@ -657,11 +657,13 @@ and what failed (the failed table); each item's block in a per-item listing (`fi
   (`already added`, `not installed`, `fixed at …`) and the report/progress lines (`%s: bin found [%s]`, `%s: font found
   [%s]`, `%s: asset fetching [%s]…`) — uses plain `ui.Out` (uncolored, no prefix), with the package name inlined and the
   subject bracketed. Every one of these follows the same `<subject> <verb> [<name>]` shape (`bin found`, `font found`,
-  `asset fetching`) rather than leading with the verb, so a scan down the left edge groups by subject. An asset already
-  present in the download cache prints **nothing** and is silently skipped straight to extraction — the absence of a
-  `asset fetching` line for it is itself the signal, and printing one anyway is noise that scales with cache-hit rate
-  (the common case: most requested assets are usually already cached), burying the few `asset fetching` lines that are
-  actually worth watching. There is **no** decorated `›` "child" info level: those lines floated confusingly between
+  `asset fetching`) rather than leading with the verb, so a scan down the left edge groups by subject. `bin found` and
+  `font found` name what the package is used by (a shim name, a font name: the `target` column of add's table), and only
+  `sync` prints them, after the package is done: `add` shows the same in its table before `create … [y/n]`. An asset
+  already present in the download cache prints **nothing** and is silently skipped straight to extraction — the absence
+  of a `asset fetching` line for it is itself the signal, and printing one anyway is noise that scales with cache-hit
+  rate (the common case: most requested assets are usually already cached), burying the few `asset fetching` lines that
+  are actually worth watching. There is **no** decorated `›` "child" info level: those lines floated confusingly between
   `add`'s two gates (no clear parent to nest under), so the info level is a single flat top-level print with clear
   wording. Only errors (`ui.Fail`, `✗`) and summaries (`ui.Pass`, `✓`) carry a mark, at any level.
 - Prompts: all of them — the `asset` selection/rename menus, the source pick — run their interaction inside a

@@ -392,9 +392,6 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 				for i, oldKey := range oldDeclined {
 					newBinDeclined[i] = recase[oldKey]
 				}
-				for _, binKey := range sortedValues(newBin) {
-					ui.Out("%s: bin found [%s]", res.Name, binKey)
-				}
 			} else {
 				reserved := reservedShimNames(manifest, pkgBase)
 				bin, declined, skip, selErr := selectAndNameBins(tr.bins, tr.r.key, res.Name, pinned, reserved)
@@ -445,9 +442,6 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 				newFontDeclined = make([]string, len(tr.r.pkg.FontDeclined))
 				for i, oldPath := range tr.r.pkg.FontDeclined {
 					newFontDeclined[i] = recase[oldPath]
-				}
-				for _, fontName := range sortedKeys(newFont) {
-					ui.Out("%s: font found [%s]", res.Name, fontName)
 				}
 			} else {
 				fontReserved := reservedFontNames(manifest, pkgBase)
@@ -501,6 +495,14 @@ func runSync(cmd *cobra.Command, args []string, renew bool) error {
 			}
 			rollbackPkg(jrn, res.Name)
 			continue
+		}
+		// What the package now links, by the names it is used by: sync shows
+		// no table of it the way add does.
+		for _, shimName := range sortedKeys(newBin) {
+			ui.Out("%s: bin found [%s]", res.Name, shimName)
+		}
+		for _, fontName := range sortedKeys(newFont) {
+			ui.Out("%s: font found [%s]", res.Name, fontName)
 		}
 		updated++
 
