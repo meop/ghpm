@@ -674,10 +674,13 @@ func PromptFromCandidates(ac AssetCandidates, label string) (provider.Asset, err
 	if ac.Chosen.Name != "" {
 		return ac.Chosen, nil
 	}
+	// One fitting asset and nothing else to show is no choice, as one bin is
+	// not: it is taken without a menu. Without a terminal it is taken even
+	// with others hidden, since nobody can ask for them.
+	if len(ac.Compatible) == 1 && (len(ac.Hidden) == 0 || Unattended()) {
+		return ac.Compatible[0], nil
+	}
 	if Unattended() {
-		if len(ac.Compatible) == 1 {
-			return ac.Compatible[0], nil
-		}
 		return provider.Asset{}, noChoice(label, "several assets fit", assetNames(ac.Compatible, ac.Hidden))
 	}
 	// The Prompt bracket spans the whole interaction, including any show-more
@@ -704,7 +707,7 @@ func assetNames(compatible, hidden []provider.Asset) []string {
 func assetItems(assets []provider.Asset) []string {
 	items := make([]string, len(assets))
 	for i, a := range assets {
-		items[i] = fmt.Sprintf("%s (%d bytes)", a.Name, a.Size)
+		items[i] = fmt.Sprintf("%s (%s)", a.Name, ui.Bytes(a.Size))
 	}
 	return items
 }
@@ -748,10 +751,13 @@ func PromptAssetsMulti(ac AssetCandidates, label string) ([]provider.Asset, erro
 	if ac.Chosen.Name != "" {
 		return []provider.Asset{ac.Chosen}, nil
 	}
+	// One fitting asset and nothing else to show is no choice, as one bin is
+	// not: it is taken without a menu. Without a terminal it is taken even
+	// with others hidden, since nobody can ask for them.
+	if len(ac.Compatible) == 1 && (len(ac.Hidden) == 0 || Unattended()) {
+		return ac.Compatible, nil
+	}
 	if Unattended() {
-		if len(ac.Compatible) == 1 {
-			return ac.Compatible, nil
-		}
 		return nil, noChoice(label, "several assets fit", assetNames(ac.Compatible, ac.Hidden))
 	}
 	return ui.Prompt(func() ([]provider.Asset, error) {
