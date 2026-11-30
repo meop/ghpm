@@ -383,17 +383,12 @@ func selectAndNameBins(bins []asset.BinCandidate, manifestKey, pkgName string, p
 	}
 	rawKeys := make([]string, len(selected))
 	proposed := proposedShimNames(manifestKey, selected)
-	// the only executable there is has no other to be told from, so it is the package's
-	only := len(bins) == 1
-	if only {
-		proposed = []string{deriveShimName(manifestKey, soleBinName(pkgBaseName(manifestKey), selected[0]))}
-	}
 	for i, s := range selected {
 		print("%s: bin found [%s]", pkgName, s.Key())
 		rawKeys[i] = s.Key()
 	}
 	shimNames := proposed
-	if hasReservedConflict(proposed, reserved) || (!only && !pinned && needsShimRenamePrompt(pkgName, selected)) {
+	if hasReservedConflict(proposed, reserved) || (!pinned && needsShimRenamePrompt(pkgName, selected)) {
 		renamed, promptErr := asset.PromptBinNames(rawKeys, proposed, reserved, pkgName)
 		if errors.Is(promptErr, asset.ErrSkip) {
 			return nil, nil, true, nil
@@ -410,15 +405,6 @@ func selectAndNameBins(bins []asset.BinCandidate, manifestKey, pkgName string, p
 		bin[shimNames[i]] = s.Key()
 	}
 	return bin, declinedKeys(binKeys(bins), bin), false, nil
-}
-
-// soleBinName is the name a package's only executable is shimmed as: the package's,
-// with the .exe the executable has
-func soleBinName(pkg string, bin asset.BinCandidate) string {
-	if strings.HasSuffix(strings.ToLower(bin.BinName), ".exe") && !strings.HasSuffix(strings.ToLower(pkg), ".exe") {
-		return pkg + ".exe"
-	}
-	return pkg
 }
 
 // selectAndNameFonts runs a fresh font selection + naming pass, shared by add and

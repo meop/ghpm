@@ -58,8 +58,8 @@ func TestAddThenSync_AssetAndBinAreTemplates(t *testing.T) {
 	if len(got.Assets) != 1 || got.Assets[0] != wantAsset {
 		t.Fatalf("assets %v, want %s\n%s", got.Assets, wantAsset, e.out)
 	}
-	if got.Bin[shimOf("jq")] != wantAsset {
-		t.Errorf("the only executable is the package's, and kept as a template too: %v", got.Bin)
+	if onlyBin(got.Bin) != wantAsset {
+		t.Errorf("the executable is kept as a template too: %v", got.Bin)
 	}
 	if got.Version != "1.7.1" {
 		t.Errorf("version %q", got.Version)
@@ -79,7 +79,7 @@ func TestAddThenSync_AssetAndBinAreTemplates(t *testing.T) {
 	if got.Version != "1.8.0" || got.Tag != "v1.8.0" {
 		t.Fatalf("%+v\n%s", got, e.out)
 	}
-	if len(got.Assets) != 1 || got.Assets[0] != wantAsset || got.Bin[shimOf("jq")] != wantAsset {
+	if len(got.Assets) != 1 || got.Assets[0] != wantAsset || onlyBin(got.Bin) != wantAsset {
 		t.Errorf("assets %v bin %v", got.Assets, got.Bin)
 	}
 }
@@ -112,8 +112,8 @@ func TestSync_PlainAssetNamesFallBackToTheHint(t *testing.T) {
 	}
 }
 
-// a project's only executable is named for the package, not for the file
-func TestAdd_TheOnlyExecutableIsNamedForThePackage(t *testing.T) {
+// a project's only executable keeps its file's name unattended; renaming it is the prompt's
+func TestAdd_TheOnlyExecutableKeepsItsName(t *testing.T) {
 	e := installEnv(t)
 	file, body := rawTool("yq", "4.40.5")
 	e.gh.AddRelease("org/yq", fakegh.Release{Tag: "v4.40.5", Assets: []fakegh.Asset{{Name: file, Body: body}}})
@@ -121,7 +121,7 @@ func TestAdd_TheOnlyExecutableIsNamedForThePackage(t *testing.T) {
 		t.Fatalf("%v\n%s", err, e.out)
 	}
 	m, _ := config.LoadManifest()
-	if _, ok := m.Extracts["yq"].Bin[shimOf("yq")]; !ok || len(m.Extracts["yq"].Bin) != 1 {
+	if _, ok := m.Extracts["yq"].Bin[shimOf("yq")]; ok || len(m.Extracts["yq"].Bin) != 1 {
 		t.Errorf("%v\n%s", m.Extracts["yq"].Bin, e.out)
 	}
 }
@@ -209,4 +209,15 @@ func TestAdd_NeverBlocksOnAPrompt(t *testing.T) {
 	if installed(t, "twin") || !strings.Contains(out, "twin: several assets fit to choose and nobody to ask") || !strings.Contains(out, twinFile) || !strings.Contains(out, "twin-extra-") {
 		t.Errorf("a choice that is needed is an error that names the package and what is on offer:\n%s", out)
 	}
+}
+
+// onlyBin is the bin key of a package with one bin, empty when it has another number
+func onlyBin(bin map[string]string) string {
+	if len(bin) != 1 {
+		return ""
+	}
+	for _, key := range bin {
+		return key
+	}
+	return ""
 }

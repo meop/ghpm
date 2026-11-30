@@ -277,8 +277,8 @@ against their signature by the meop release key. Shims keep the wedge they were 
 - `sync` keeps the choices you made at install time — which asset, which binaries to add, what to name them — as long as
   a release offers the same ones; if that set changes, it asks again from scratch. They are kept as templates, the
   version and your system and architecture in a name written `{version}`, `{os}` and `{arch}`
-  (`jq-{version}-{os}-{arch}`), so the next release's file is found by name. A binary that is the only executable of
-  what you chose is named for the package: `jq-linux-amd64` is `jq`
+  (`jq-{version}-{os}-{arch}`), so the next release's file is found by name. An executable keeps its file's name unless
+  you rename it at the prompt
 - With `--yes`, `--non-interactive`, or no terminal, nothing is ever asked: the choice gitbin would make on its own is
   taken, and where it needs yours (several assets fit, a name is taken) the package fails with the candidates named
 - A package that fails partway is rolled back to the version you had, so re-running the command simply retries it; other

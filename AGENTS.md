@@ -390,13 +390,13 @@ arch as the matcher knows them, as `{version}`, `{os}`, `{arch}`, only when `Mat
 version is that of the tag the assets hang off (`Release.DownloadTag`), so a pointer hop is no obstacle. Sync expands
 them for the new release (`resolvePriorAsset`, `expandBinKeys`), where `{os}` and `{arch}` are any spelling the matcher
 knows for the host, in any case. A string with no placeholder is an older manifest's, and is found by hint.
-`selectAndNameBins` names the only executable of a package's assets for the package.
+`selectAndNameBins` keeps each executable's file name as its shim name unless the user renames it at the prompt.
 
 **Unattended** — `asset.Unattended` (set by `cli` to `--yes` or no terminal, including `--non-interactive`) makes every
 `asset` prompt take its automatic answer or fail naming the package and the candidates, so no command waits on stdin it
-cannot get an answer from: an asset that was picked, the only compatible one, the bins named for the package, all fonts
-on offer; several assets that fit, executables none of which is named for the package, or a shim or font name taken, are
-errors.
+cannot get an answer from: an asset that was picked, the only compatible one, the executables whose names start with the
+package's, all fonts on offer; several assets that fit, executables none of whose names start with the package's, or a
+shim or font name taken, are errors.
 
 **Version pinning** (`config.ParseConstraint`/`Constraint.Matches`, `gh.GetReleaseByTag`) accepts either a bare version
 (`14`, `14.1`, `14.1.0`) or a full literal release tag (`bun-v1.2.3.4`, `b1234`) as pin input — `ParseConstraint` strips
