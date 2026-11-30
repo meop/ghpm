@@ -99,9 +99,9 @@ gitbin doctor               # check system health
 | Flag                | Description                                                                                 |
 | ------------------- | ------------------------------------------------------------------------------------------- |
 | `--dry-run`, `-n`   | Print what would be done without executing                                                  |
-| `--yes`, `-y`       | Skip confirmation prompts                                                                   |
+| `--yes`, `-y`       | Answer yes to confirmations; asset, executable, font and name pickers are still shown       |
 | `--verbose`, `-v`   | Also print the checks and syncs of gitbin's vendored tools, and more detail on their errors |
-| `--non-interactive` | Never prompt; for scripted use                                                              |
+| `--non-interactive` | Never wait on a prompt; where a choice is needed the package fails; for scripted use        |
 
 ### Per-command flags
 
@@ -195,10 +195,11 @@ is always installed, listed and shimmed under its key.
 
 `tag` is optional: how the project names its release tags, with `{version}` standing for the version and everything else
 literal (`{version}`, `rust-v{version}`, `bun-v{version}`, `jq-{version}`, `@biomejs/biome@{version}`). It must hold
-`{version}` exactly once. Without it a package's tags are `v{version}`, as are those of a package the registry does not
-have, added by its full path. A project that tags another way needs an entry: gitbin asks for the project's latest
-release, and if its tag is not one of the template's it says so and what entry would fit, and a pin looks only at tags
-of the template.
+`{version}` exactly once. Without it a package's tags are `v{version}` or, failing that, `{version}` alone, as are those
+of a package the registry does not have, added by its full path; `v{version}` is preferred when both exist. A project
+that tags another way needs an entry: gitbin asks for the project's latest release, and if its tag is not one of the
+template's it says so and what entry would fit. With an entry, a pin looks only at tags of its template. A range pin
+(`@14`, `@14.1`) takes the newest tag of that line, including a tag that is only the line (`v14`).
 
 `pointer` is optional too: the name of an asset (`nightly-tag.txt`) whose content is the tag that holds the binaries. A
 release with that asset is installed as the version its own tag says, with the assets of the tag the file names, a tag
@@ -279,8 +280,12 @@ against their signature by the meop release key. Shims keep the wedge they were 
   version and your system and architecture in a name written `{version}`, `{os}` and `{arch}`
   (`jq-{version}-{os}-{arch}`), so the next release's file is found by name. An executable keeps its file's name unless
   you rename it at the prompt
-- With `--yes`, `--non-interactive`, or no terminal, nothing is ever asked: the choice gitbin would make on its own is
-  taken, and where it needs yours (several assets fit, a name is taken) the package fails with the candidates named
+- `--yes` answers only the yes/no confirmations: with a terminal, every asset, executable, font and rename picker is
+  still shown
+- With `--non-interactive` or no terminal, nothing is ever waited on. A choice is made only where there is none: the
+  only asset that fits, or the assets, executables and fonts recorded for the package when it was added (`sync`).
+  Anything else fails the package with the candidates named: several assets fit, more than one executable, more than one
+  font, a name is taken
 - A package that fails partway is rolled back to the version you had, so re-running the command simply retries it; other
   packages in the same run are unaffected
 - `gitbin upgrade` replaces only the gitbin the install script put in `~/.gitbin/bin`. One installed another way (a

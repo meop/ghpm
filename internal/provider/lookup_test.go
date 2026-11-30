@@ -137,9 +137,9 @@ func TestLatest_ThePrereleaseTheHostCallsLatestIsNotTaken(t *testing.T) {
 }
 
 func TestLatest_NoTagThatMatchesIsSaidClearly(t *testing.T) {
-	f := &finder{latest: provider.Release{TagName: "16.0.0"}, tags: []string{"16.0.0", "15.0.0"}, releases: releasesOf("16.0.0", "15.0.0")}
+	f := &finder{latest: provider.Release{TagName: "rel-16.0.0"}, tags: []string{"rel-16.0.0", "rel-15.0.0"}, releases: releasesOf("rel-16.0.0", "rel-15.0.0")}
 	_, err := provider.Latest(context.Background(), "github.com/x/y", provider.Spec{}, f)
-	want := `github.com/x/y: no release tag matches "v{version}" (latest is "16.0.0"); add a registry entry with tag = "{version}"`
+	want := `github.com/x/y: no release tag matches "v{version}" or "{version}" (latest is "rel-16.0.0"); add a registry entry with tag = "rel-{version}"`
 	if err == nil || err.Error() != want {
 		t.Errorf("error %v, want %s", err, want)
 	}
@@ -151,6 +151,13 @@ func TestLatest_NoTagThatMatchesIsSaidClearly(t *testing.T) {
 	_, err = provider.Latest(context.Background(), "github.com/x/y", provider.Spec{}, f)
 	if err == nil || !strings.Contains(err.Error(), `tag = "rust-v{version}"`) {
 		t.Errorf("the entry that would fit is suggested: %v", err)
+	}
+
+	f = &finder{latest: provider.Release{TagName: "16.0.0"}, tags: []string{"16.0.0"}, releases: releasesOf("16.0.0")}
+	_, err = provider.Latest(context.Background(), "github.com/x/y", provider.Spec{Tag: "v{version}"}, f)
+	want = `github.com/x/y: no release tag matches "v{version}" (latest is "16.0.0"); add a registry entry with tag = "{version}"`
+	if err == nil || err.Error() != want {
+		t.Errorf("an explicit template names only itself: %v, want %s", err, want)
 	}
 }
 
@@ -172,14 +179,14 @@ func TestMatching_APinsLineByItsPrefix(t *testing.T) {
 	if err != nil || rel.TagName != "v1.2.10" {
 		t.Fatalf("a minor pin takes the newest stable of its line: %+v, %v", rel, err)
 	}
-	if want := "[tags v1.2. release v1.2.10]"; fmt.Sprint(f.calls) != want {
+	if want := "[tags v1.2 release v1.2.10]"; fmt.Sprint(f.calls) != want {
 		t.Errorf("calls %v, want %s", f.calls, want)
 	}
 
 	f.calls = nil
 	c, _ = config.ParseConstraint("1")
 	rel, err = provider.Matching(context.Background(), "github.com/o/r", provider.Spec{}, c, f)
-	if err != nil || rel.TagName != "v1.20.0" || f.calls[0] != "tags v1." {
+	if err != nil || rel.TagName != "v1.20.0" || f.calls[0] != "tags v1" {
 		t.Fatalf("a major pin: %+v, %v, %v", rel, err, f.calls)
 	}
 }
@@ -188,7 +195,7 @@ func TestMatching_UsesTheTemplatesPrefix(t *testing.T) {
 	f := &finder{tags: []string{"bun-v1.2.0", "bun-v1.3.13", "v1.9.0"}, releases: releasesOf("bun-v1.2.0", "bun-v1.3.13", "v1.9.0")}
 	c, _ := config.ParseConstraint("1")
 	rel, err := provider.Matching(context.Background(), "github.com/oven-sh/bun", provider.Spec{Tag: "bun-v{version}"}, c, f)
-	if err != nil || rel.TagName != "bun-v1.3.13" || f.calls[0] != "tags bun-v1." {
+	if err != nil || rel.TagName != "bun-v1.3.13" || f.calls[0] != "tags bun-v1" {
 		t.Errorf("%+v, %v, %v", rel, err, f.calls)
 	}
 }
@@ -221,5 +228,78 @@ func TestLatestTag_AsLatestWithoutTheRelease(t *testing.T) {
 	f = &finder{latest: provider.Release{TagName: "x1"}}
 	if _, err := provider.LatestTag(context.Background(), "github.com/o/r", provider.Spec{}, f); err == nil {
 		t.Error("no tag fits")
+	}
+}
+
+func TestLatest_ABareTagProjectNeedsNoEntry(t *testing.T) {
+	ctx := context.Background()
+	f := &finder{latest: provider.Release{TagName: "16.0.0"}}
+	rel, err := provider.Latest(ctx, "github.com/o/r", provider.Spec{}, f)
+	if err != nil || rel.TagName != "16.0.0" || fmt.Sprint(f.calls) != "[latest]" {
+		t.Errorf("the host's bare latest is taken: %+v, %v, %v", rel, err, f.calls)
+	}
+
+	f = &finder{
+		latest:   provider.Release{TagName: "nightly"},
+		tags:     []string{"2.0.0", "10.0.0", "9.0.0", "v-next", "10.1.0-rc.1"},
+		releases: releasesOf("2.0.0", "10.0.0", "9.0.0"),
+	}
+	rel, err = provider.Latest(ctx, "github.com/o/r", provider.Spec{}, f)
+	if err != nil || rel.TagName != "10.0.0" {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+	if want := "[latest tags v tags  release 10.0.0]"; fmt.Sprint(f.calls) != want {
+		t.Errorf("the v tags, then all of them: %v, want %s", f.calls, want)
+	}
+
+	f = &finder{
+		latest:   provider.Release{TagName: "nightly"},
+		tags:     []string{"v1.0.0", "2.0.0"},
+		releases: releasesOf("v1.0.0", "2.0.0"),
+	}
+	if rel, err := provider.Latest(ctx, "github.com/o/r", provider.Spec{}, f); err != nil || rel.TagName != "v1.0.0" {
+		t.Errorf("the v form is preferred: %+v, %v", rel, err)
+	}
+	f = &finder{latest: provider.Release{TagName: "nightly"}, tags: []string{"2.0.0", "1.0.0"}}
+	if tag, err := provider.LatestTag(ctx, "github.com/o/r", provider.Spec{}, f); err != nil || tag != "2.0.0" {
+		t.Errorf("the update check: %q, %v", tag, err)
+	}
+}
+
+func TestMatching_ABareTagProjectNeedsNoEntry(t *testing.T) {
+	f := &finder{
+		tags:     []string{"14", "14.2.0", "140.0.0", "14.10.0", "13.0.0"},
+		releases: releasesOf("14", "14.2.0", "140.0.0", "14.10.0", "13.0.0"),
+	}
+	c, _ := config.ParseConstraint("14")
+	rel, err := provider.Matching(context.Background(), "github.com/o/r", provider.Spec{}, c, f)
+	if err != nil || rel.TagName != "14.10.0" {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+	if want := "[tags v14 tags 14 release 14.10.0]"; fmt.Sprint(f.calls) != want {
+		t.Errorf("the v prefix is asked first, then the bare major: %v, want %s", f.calls, want)
+	}
+	if tag, err := provider.PinnedTag(context.Background(), "github.com/o/r", provider.Spec{}, c, f); err != nil || tag != "14.10.0" {
+		t.Errorf("%q, %v", tag, err)
+	}
+}
+
+func TestMatching_AMajorOnlyTagIsInItsLine(t *testing.T) {
+	tags := []string{"v14", "v14.2.0", "v140.0.0", "v14.1", "v14.1.3", "v14.10.0", "v15.0.0"}
+	rel := releasesOf(tags...)
+	c, _ := config.ParseConstraint("14")
+	f := &finder{tags: tags, releases: rel}
+	if got, err := provider.Matching(context.Background(), "github.com/o/r", provider.Spec{}, c, f); err != nil || got.TagName != "v14.10.0" {
+		t.Errorf("%+v, %v", got, err)
+	}
+	if got := provider.Newest(tags, provider.Spec{}, c); fmt.Sprint(got) != "[v14.10.0 v14.2.0 v14.1.3 v14.1 v14]" {
+		t.Errorf("@14 finds v14 and v14.2.0, not v140.0.0: %v", got)
+	}
+	c, _ = config.ParseConstraint("14.1")
+	if got := provider.Newest(tags, provider.Spec{}, c); fmt.Sprint(got) != "[v14.1.3 v14.1]" {
+		t.Errorf("@14.1 finds v14.1 and v14.1.3, not v14.10.0: %v", got)
+	}
+	if got := provider.LinePrefix("v{version}", c); got != "v14.1" {
+		t.Errorf("%q", got)
 	}
 }

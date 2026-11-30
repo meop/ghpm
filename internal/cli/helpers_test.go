@@ -528,19 +528,41 @@ func writeTarGzFiles(t *testing.T, path string, files map[string]string) {
 	}
 }
 
-// the shim name of several executables is still each one's own, and with nobody to ask a name taken is an error
-func TestSelectAndNameBins_SeveralKeepTheirNames(t *testing.T) {
+// with nobody to ask, an executable keeps its own name when it is the only one, and several, or a name taken, are errors
+func TestSelectAndNameBins_NobodyToAsk(t *testing.T) {
 	ui.SetNonInteractive(true)
 	t.Cleanup(func() { ui.SetNonInteractive(false) })
-	bins := []asset.BinCandidate{{BinName: "uv"}, {BinName: "uvx"}}
-	bin, _, _, err := selectAndNameBins(bins, "uv", "uv", false, map[string]string{})
-	if err != nil || bin["uv"] != "uv" || bin["uvx"] != "uvx" {
-		t.Errorf("%v, %v", bin, err)
+	one := []asset.BinCandidate{{BinName: "jq-linux-amd64"}}
+	bin, _, _, err := selectAndNameBins(one, "jq", "jq", false, map[string]string{})
+	if err != nil || bin["jq-linux-amd64"] != "jq-linux-amd64" {
+		t.Errorf("the only executable proceeds under its own name: %v, %v", bin, err)
 	}
-	if _, _, _, err := selectAndNameBins(bins, "uv", "uv", false, map[string]string{"uvx": "other"}); err == nil {
-		t.Error("uvx is another package's, and nobody can say what to call this one")
-	}
-	if _, _, _, err := selectAndNameBins([]asset.BinCandidate{{BinName: "jq-linux-amd64"}}, "jq", "jq", false, map[string]string{"jq-linux-amd64": "other"}); err == nil {
+	if _, _, _, err := selectAndNameBins(one, "jq", "jq", false, map[string]string{"jq-linux-amd64": "other"}); err == nil {
 		t.Error("the executable's name is another's")
+	}
+	bins := []asset.BinCandidate{{BinName: "uv"}, {BinName: "uvx"}}
+	_, _, _, err = selectAndNameBins(bins, "uv", "uv", false, map[string]string{})
+	if err == nil || !strings.Contains(err.Error(), "uv: several executables fit") || !strings.Contains(err.Error(), "uv, uvx") {
+		t.Errorf("several executables are a choice, named, even when they start with the package's: %v", err)
+	}
+}
+
+// --yes answers confirmations only: with a terminal, the executables to take are still asked
+func TestSelectAndNameBins_YesStillAsksWhichExecutables(t *testing.T) {
+	var buf bytes.Buffer
+	ui.SetOutput(&buf)
+	t.Cleanup(func() { ui.SetOutput(os.Stdout) })
+	ui.SetNonInteractive(false)
+	yes = true
+	t.Cleanup(func() { yes = false })
+	ui.SetInput(strings.NewReader("2\n\n\n"))
+
+	bins := []asset.BinCandidate{{BinName: "uv"}, {BinName: "uvx"}, {BinName: "other"}}
+	bin, _, _, err := selectAndNameBins(bins, "uv", "uv", false, map[string]string{})
+	if err != nil || len(bin) != 1 || bin["uvx"] != "uvx" {
+		t.Errorf("the one the user picked: %v, %v\n%s", bin, err, buf.String())
+	}
+	if !strings.Contains(buf.String(), "choose bin(s)") {
+		t.Errorf("the picker was shown:\n%s", buf.String())
 	}
 }

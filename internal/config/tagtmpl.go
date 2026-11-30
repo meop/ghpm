@@ -12,6 +12,10 @@ const VersionPlaceholder = "{version}"
 // `tag`, and of one that is not in the registry.
 const DefaultTag TagTemplate = "v" + VersionPlaceholder
 
+// BareTag is the second of the default's forms, tried after DefaultTag: the
+// version alone, as in "1.2.3".
+const BareTag TagTemplate = VersionPlaceholder
+
 // TagTemplate is how a project names its release tags: the literal text around
 // the one {version}, as in "v{version}", "rust-v{version}" or "jq-{version}".
 // The empty template is the default, DefaultTag.
@@ -79,4 +83,38 @@ type Spec struct {
 	// Pointer is the name of an asset whose content is the tag that holds the
 	// binaries; empty for a release that holds its own.
 	Pointer string
+}
+
+// Forms are the spec as one spec per tag form, in the order they are tried. A
+// registry `tag` is the one form there is; with none the default is two,
+// "v{version}" and then "{version}". Each form is a spec of its own, so code
+// that asks about one template reads it as it always has.
+func (s Spec) Forms() []Spec {
+	if s.Tag != "" {
+		return []Spec{s}
+	}
+	return []Spec{{Tag: DefaultTag, Pointer: s.Pointer}, {Tag: BareTag, Pointer: s.Pointer}}
+}
+
+// Match is the version in tag and which of the spec's forms it is (an index
+// into Forms), and whether tag is one of them. The forms are disjoint, so a tag
+// is at most one.
+func (s Spec) Match(tag string) (ver string, form int, ok bool) {
+	for i, f := range s.Forms() {
+		if ver, ok := f.Tag.Parse(tag); ok {
+			return ver, i, true
+		}
+	}
+	return "", 0, false
+}
+
+// Describe is the spec's templates as an error names them: `"v{version}" or
+// "{version}"` for the default, the one template for a registry's.
+func (s Spec) Describe() string {
+	forms := s.Forms()
+	names := make([]string, len(forms))
+	for i, f := range forms {
+		names[i] = fmt.Sprintf("%q", f.Tag.String())
+	}
+	return strings.Join(names, " or ")
 }

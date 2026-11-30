@@ -95,8 +95,10 @@ itself enough to publish a real public release within about a minute.
   on, and a `HostConflict` for each host they do not; `Registry.SpecFor(name, source)` is the entry's `Spec`, looked up
   live wherever a release is asked for, the zero `Spec` for a package the registry does not have), `tagtmpl.go`
   (`TagTemplate`: `Prefix`, `Format(version)`, `Parse(tag)` — the one place a tag template is read; the empty template
-  is `v{version}` — and `Spec{Tag, Pointer}`), bare-name resolution (`CanonicalName`, `LookupSources`), the two
-  name-matching primitives (`match.go`: `SameName`, `WordStartsWith`), semver, file locking
+  is `v{version}` — and `Spec{Tag, Pointer}`, whose `Forms` are the templates tried in order: the registry's `tag`
+  alone, or with none `v{version}` then `{version}`; `Match` says which form a tag is and `Describe` names them in
+  errors), bare-name resolution (`CanonicalName`, `LookupSources`), the two name-matching primitives (`match.go`:
+  `SameName`, `WordStartsWith`), semver, file locking
 - `internal/provider/` — what gitbin asks of a release host, in **full sources** (`github.com/sharkdp/bat`,
   `gitlab.com/group/subgroup/project`; `SplitSource` gives host and path, a path of two or more components). The
   `Provider` interface and the shared `Release`, `Asset`, `BatchItem` and `BatchResult` types; `ReleaseFor` (the release
@@ -150,8 +152,9 @@ itself enough to publish a real public release within about a minute.
   by `git/matching-refs/tags/<prefix>` (paged to `maxTagPages`), and the newest stable one with a release is fetched by
   `releases/tags/<tag>` (`provider.Latest`). A pin is the same query with its line in the prefix. An exact tag is
   fetched as given. No release list is read. The GraphQL batch asks `latestRelease` for a floating item (and the REST
-  tag query when that tag is not the template's) and one `refs` query, by the template's prefix and the line, for a pin
-  (`extractTag`). `Checksums` is the API's asset `digest`.
+  tag query when that tag is not one of the spec's) and, for a pin, one `refs` query by the template's prefix and the
+  line (two for the default spec, `v` and bare, the `v` form preferred; an explicit `tag` is one) (`extractTag`).
+  `Checksums` is the API's asset `digest`.
 - `internal/ghapi/` — every request to GitHub's API, through go-gh's HTTP client (`github.com/cli/go-gh/v2/pkg/api`),
   never the `gh` binary and never gh's config. The `...For(host)` calls go to a host's API (`APIBase`: github.com's, a
   GHE.com tenant's, or `<host>/api/v3`) with go-gh's `Host` option set to that host, so each host has its own client and
@@ -375,14 +378,18 @@ flow used by both `add` and `sync`'s reprompt path, and return the **declined** 
 manifest.
 
 **Tag templates and lookups** — what a project's tags look like is the registry's `tag`, not code (`config.TagTemplate`,
-`Registry.SpecFor`; the default is `v{version}`). A release is found only by a direct endpoint or a prefix-matched tag
-query: the host's latest when its tag is the template's (`provider.Latest`), else the newest stable tag with the
-template's prefix that has a release; an exact pin is `Format(version)` fetched by tag; a major/minor pin is the prefix
-plus `<major>.` or `<major>.<minor>.`, the best tag that `Parse`s and `Matches`, fetched by tag, the next one if that
-tag has no release. A latest that is not the template's and finds no tag that is, fails with `provider.NoTagMatch`,
-which names the entry that would fit. A tag is a version only if what is between the template's text is one (`Parse`).
-The `Spec` is looked up live at add, sync, outdated and info time and passed down with the source; nothing is kept in
-the manifest.
+`Registry.SpecFor`). With no `tag` the spec has two forms, `v{version}` and then `{version}` (`Spec.Forms`), and every
+lookup tries them in that order, so a bare-tagged project needs no entry; an explicit `tag` is the one form. A release
+is found only by a direct endpoint or a prefix-matched tag query: the host's latest when its tag is one of the spec's
+(`provider.Latest`), else for each form the newest stable tag with the form's prefix that has a release (`v` for the
+first; for the bare form no literal prefix, so all tags, up to the page cap, filtered by `Parse`); an exact pin is
+`Format(version)` fetched by tag, the bare tag when the `v` one is a 404; a major/minor pin is the form's prefix plus
+`<major>` or `<major>.<minor>` with no trailing dot (`LinePrefix`, so a tag that is only the line, `v14`, is found), the
+best tag that `Parse`s and `Matches` (which drops `v140.0.0` and `v14.10.0`), fetched by tag, the next one if that tag
+has no release. A latest that is not one of the spec's and finds no tag that is, fails with `provider.NoTagMatch`, which
+names both forms for the default and the entry that would fit. A tag is a version only if what is between the template's
+text is one (`Parse`). The `Spec` is looked up live at add, sync, outdated and info time and passed down with the
+source; nothing is kept in the manifest.
 
 **Asset and bin templates** — what the manifest keeps of the choices (`assets`, `bin`, `bin_declined` strings, no schema
 change) is `asset.Templatize` of them: the release's version as it is in the name (after any `v`), and the host's os and
@@ -392,11 +399,13 @@ them for the new release (`resolvePriorAsset`, `expandBinKeys`), where `{os}` an
 knows for the host, in any case. A string with no placeholder is an older manifest's, and is found by hint.
 `selectAndNameBins` keeps each executable's file name as its shim name unless the user renames it at the prompt.
 
-**Unattended** — `asset.Unattended` (set by `cli` to `--yes` or no terminal, including `--non-interactive`) makes every
-`asset` prompt take its automatic answer or fail naming the package and the candidates, so no command waits on stdin it
-cannot get an answer from: an asset that was picked, the only compatible one, the executables whose names start with the
-package's, all fonts on offer; several assets that fit, executables none of whose names start with the package's, or a
-shim or font name taken, are errors.
+**Unattended** — `asset.Unattended` is no terminal or `--non-interactive` (`!ui.Interactive()`); `--yes` is not part of
+it, and answers only yes/no confirmations (`promptConfirm`): with a terminal every asset, bin, font and rename picker is
+still shown, and `add` still confirms the asset. Unattended, every `asset` prompt takes its automatic answer or fails
+naming the package and the candidates, so no command waits on stdin it cannot get an answer from. The automatic answer
+is only where there is no choice: an asset that was picked or the only compatible one, a single executable or font, and
+what `sync` carries over from the manifest. Several assets that fit, more than one executable (even ones named for the
+package), more than one font, or a shim or font name taken, are errors.
 
 **Version pinning** (`config.ParseConstraint`/`Constraint.Matches`, `gh.GetReleaseByTag`) accepts either a bare version
 (`14`, `14.1`, `14.1.0`) or a full literal release tag (`bun-v1.2.3.4`, `b1234`) as pin input — `ParseConstraint` strips
@@ -595,7 +604,7 @@ A blank line means the run has moved to the next step of its flow. Nothing else 
 - Lines of one kind in a row (downloads, bins found, refresh lines, a script's output) run tight: no blank between them,
   none after them.
 - A step never ends itself with a blank line; the step after it asks for one.
-- `-y` answers a prompt without showing it; the prompt's blank line still comes, where the prompt would have been.
+- `-y` answers a confirmation without showing it; the prompt's blank line still comes, where the prompt would have been.
 
 The rule is the same, word for word, in golie, gitbin, goup, shire, wut and wut-config.
 

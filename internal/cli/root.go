@@ -27,11 +27,6 @@ var (
 
 func SetVersion(v string) { version = v }
 
-// a prompt is never waited on when --yes is given, or there is nobody to answer
-func init() {
-	asset.Unattended = func() bool { return yes || !ui.Interactive() }
-}
-
 func exeName(name string) string {
 	if runtime.GOOS == "windows" {
 		return name + ".exe"

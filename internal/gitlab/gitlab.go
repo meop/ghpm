@@ -473,15 +473,8 @@ func latest(ctx context.Context, item provider.BatchItem) provider.BatchResult {
 		tag, err := provider.LatestTag(ctx, item.Source, item.Spec, f)
 		return provider.BatchResult{Key: item.Key, LatestTag: tag, Err: err}
 	}
-	tags, err := f.Tags(ctx, provider.LinePrefix(item.Spec, item.Pin))
-	if err != nil {
-		return provider.BatchResult{Key: item.Key, Err: err}
-	}
-	tag, ok := provider.NewestTag(tags, item.Spec, item.Pin)
-	if !ok {
-		return provider.BatchResult{Key: item.Key, Err: fmt.Errorf("%s: %w matching %q", item.Source, provider.ErrNoMatch, item.Pin.Raw)}
-	}
-	return provider.BatchResult{Key: item.Key, LatestTag: tag}
+	tag, err := provider.PinnedTag(ctx, item.Source, item.Spec, item.Pin, f)
+	return provider.BatchResult{Key: item.Key, LatestTag: tag, Err: err}
 }
 
 func decode(r io.Reader, out any) error { return json.NewDecoder(r).Decode(out) }

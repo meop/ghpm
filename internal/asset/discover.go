@@ -266,7 +266,7 @@ type selectCandidate interface {
 // preferred/"show more" split):
 //   - 0 candidates → nil, nil
 //   - 1 candidate → auto-select
-//   - Multiple → prompt with yay-style multi-select
+//   - Multiple → prompt with yay-style multi-select, or with nobody to ask an error naming them
 //
 // It is a *fresh* selection only — the caller decides whether a prior selection
 // can be carried over (sync does this by comparing the full discovered set against
@@ -276,7 +276,7 @@ func selectItems[C selectCandidate](candidates []C, label, noun string) ([]C, er
 	if len(candidates) == 0 {
 		return nil, nil
 	}
-	if len(candidates) == 1 || Unattended() {
+	if len(candidates) == 1 {
 		return candidates, nil
 	}
 	items := make([]string, len(candidates))
@@ -285,6 +285,9 @@ func selectItems[C selectCandidate](candidates []C, label, noun string) ([]C, er
 		if c.Key() != c.label() {
 			items[i] += fmt.Sprintf(" [%s]", c.Key())
 		}
+	}
+	if Unattended() {
+		return nil, noChoice(label, "several "+noun+" fit", items)
 	}
 	return ui.Prompt(func() ([]C, error) {
 		ui.Menu(label, "choose "+noun, items)
@@ -312,13 +315,10 @@ func SelectBins(candidates []BinCandidate, label string) ([]BinCandidate, error)
 	if len(candidates) == 1 {
 		return candidates, nil
 	}
-	preferred, hidden := rankBins(candidates, label)
 	if Unattended() {
-		if len(preferred) == 0 {
-			return nil, noChoice(label, "several executables fit", binItems(candidates))
-		}
-		return preferred, nil
+		return nil, noChoice(label, "several executables fit", binItems(candidates))
 	}
+	preferred, hidden := rankBins(candidates, label)
 	return ui.Prompt(func() ([]BinCandidate, error) {
 		return promptBinsWithShowMore(preferred, hidden, label)
 	})

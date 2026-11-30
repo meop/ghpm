@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/meop/gitbin/internal/config"
@@ -123,5 +124,31 @@ func TestReleaseFor(t *testing.T) {
 func TestReleaseFor_BadVersion(t *testing.T) {
 	if _, err := provider.ReleaseFor(context.Background(), &releaseForProvider{}, "github.com/o/r", "not-a-version", provider.Spec{}); err == nil {
 		t.Error("expected an error for a version that is not one")
+	}
+}
+
+// bareOnlyProvider has only the bare form of each tag
+type bareOnlyProvider struct {
+	releaseForProvider
+	asked []string
+}
+
+func (b *bareOnlyProvider) GetReleaseByTag(_ context.Context, _, tag string) (provider.Release, error) {
+	b.asked = append(b.asked, tag)
+	if strings.HasPrefix(tag, "v") {
+		return provider.Release{}, fmt.Errorf("%w: %s", provider.ErrNotFound, tag)
+	}
+	return provider.Release{TagName: "tag " + tag}, nil
+}
+
+func TestReleaseFor_ExactPinFallsBackToTheBareTag(t *testing.T) {
+	p := &bareOnlyProvider{}
+	rel, err := provider.ReleaseFor(context.Background(), p, "github.com/o/r", "2.2.6", provider.Spec{})
+	if err != nil || rel.TagName != "tag 2.2.6" || fmt.Sprint(p.asked) != "[v2.2.6 2.2.6]" {
+		t.Errorf("%+v, %v, %v", rel, err, p.asked)
+	}
+	p = &bareOnlyProvider{}
+	if _, err := provider.ReleaseFor(context.Background(), p, "github.com/o/r", "2.2.6", provider.Spec{Tag: "v{version}"}); !errors.Is(err, provider.ErrNotFound) || len(p.asked) != 1 {
+		t.Errorf("an explicit template is the only one asked: %v, %v", err, p.asked)
 	}
 }

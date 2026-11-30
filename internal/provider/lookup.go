@@ -28,9 +28,10 @@ type Finder interface {
 }
 
 // Latest is source's newest stable release. The host's own latest answers it in one
-// request when its tag is one of the spec's template; otherwise, as for a project
+// request when its tag is one of the spec's templates; otherwise, as for a project
 // with several products, the newest stable tag of the template's, under its
-// prefix, that has a release.
+// prefix, that has a release. With the default spec the "v{version}" tags are
+// asked first, and the bare ones when there is none.
 func Latest(ctx context.Context, source string, spec Spec, f Finder) (Release, error) {
 	rel, err := f.Latest(ctx)
 	if err != nil {
@@ -39,11 +40,7 @@ func Latest(ctx context.Context, source string, spec Spec, f Finder) (Release, e
 	if installable(rel, spec) {
 		return rel, nil
 	}
-	tags, err := f.Tags(ctx, spec.Tag.Prefix())
-	if err != nil {
-		return Release{}, err
-	}
-	got, err := firstRelease(ctx, f, Newest(tags, spec, config.Constraint{}))
+	got, err := releaseInLine(ctx, f, spec, config.Constraint{})
 	if err != nil {
 		return Release{}, err
 	}
@@ -56,11 +53,7 @@ func Latest(ctx context.Context, source string, spec Spec, f Finder) (Release, e
 // Matching is the newest stable release of source in c's line, as the template's
 // tags with the line's prefix say.
 func Matching(ctx context.Context, source string, spec Spec, c config.Constraint, f Finder) (Release, error) {
-	tags, err := f.Tags(ctx, LinePrefix(spec, c))
-	if err != nil {
-		return Release{}, err
-	}
-	got, err := firstRelease(ctx, f, Newest(tags, spec, c))
+	got, err := releaseInLine(ctx, f, spec, c)
 	if err != nil {
 		return Release{}, err
 	}
@@ -70,13 +63,46 @@ func Matching(ctx context.Context, source string, spec Spec, c config.Constraint
 	return *got, nil
 }
 
+// releaseInLine is the newest stable release in c's line (any, for a zero
+// Constraint) among the tags of the first of the spec's forms that has one; nil
+// when none does.
+func releaseInLine(ctx context.Context, f Finder, spec Spec, c config.Constraint) (*Release, error) {
+	for _, form := range spec.Forms() {
+		tags, err := f.Tags(ctx, LinePrefix(form.Tag, c))
+		if err != nil {
+			return nil, err
+		}
+		got, err := firstRelease(ctx, f, Newest(tags, form, c))
+		if err != nil || got != nil {
+			return got, err
+		}
+	}
+	return nil, nil
+}
+
 // NewestTag is the newest stable tag of tags that is one of the spec's
-// template, and in c's line when it has one. ok is false when there is none.
+// templates, and in c's line when it has one. ok is false when there is none.
 func NewestTag(tags []string, spec Spec, c config.Constraint) (string, bool) {
 	if got := Newest(tags, spec, c); len(got) > 0 {
 		return got[0], true
 	}
 	return "", false
+}
+
+// TagInLine is the newest stable tag in c's line (any, for a zero Constraint)
+// among the tags of the first of the spec's forms that has one, asked of f
+// without reading any release. ok is false when there is none.
+func TagInLine(ctx context.Context, f Finder, spec Spec, c config.Constraint) (tag string, ok bool, err error) {
+	for _, form := range spec.Forms() {
+		tags, err := f.Tags(ctx, LinePrefix(form.Tag, c))
+		if err != nil {
+			return "", false, err
+		}
+		if tag, ok := NewestTag(tags, form, c); ok {
+			return tag, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // LatestTag is source's newest stable tag by the same rule as Latest, the
@@ -89,40 +115,73 @@ func LatestTag(ctx context.Context, source string, spec Spec, f Finder) (string,
 	if installable(rel, spec) {
 		return rel.TagName, nil
 	}
-	tags, err := f.Tags(ctx, spec.Tag.Prefix())
+	return LatestTagByTags(ctx, source, spec, f, rel.TagName)
+}
+
+// LatestTagByTags is the newest stable tag of the spec's templates by a tag
+// query, for a project whose host's latest, latest, is not one of them.
+func LatestTagByTags(ctx context.Context, source string, spec Spec, f Finder, latest string) (string, error) {
+	tag, ok, err := TagInLine(ctx, f, spec, config.Constraint{})
 	if err != nil {
 		return "", err
 	}
-	if tag, ok := NewestTag(tags, spec, config.Constraint{}); ok {
-		return tag, nil
+	if !ok {
+		return "", noneFound(source, spec, latest)
 	}
-	return "", noneFound(source, spec, rel.TagName)
+	return tag, nil
 }
 
-// LinePrefix is the start of the tags in c's line: the template's prefix and the
-// major, and the minor for a minor pin, each with its dot after it.
-func LinePrefix(spec Spec, c config.Constraint) string {
-	if c.Level == config.PinMinor {
-		return fmt.Sprintf("%s%d.%d.", spec.Tag.Prefix(), c.Major, c.Minor)
+// PinnedTag is the newest stable tag in c's line, by a tag query
+func PinnedTag(ctx context.Context, source string, spec Spec, c config.Constraint, f Finder) (string, error) {
+	tag, ok, err := TagInLine(ctx, f, spec, c)
+	if err != nil {
+		return "", err
 	}
-	return fmt.Sprintf("%s%d.", spec.Tag.Prefix(), c.Major)
+	if !ok {
+		return "", fmt.Errorf("%s: %w matching %q", source, ErrNoMatch, c.Raw)
+	}
+	return tag, nil
 }
 
-// Newest are the stable tags of tags that are the spec's template's, newest first, and in
-// c's line when c is one (a zero Constraint is none).
+// LinePrefix is the start of the tags of template t in c's line: its prefix and
+// the major, and the minor for a minor pin after a dot, or just its prefix for
+// no line. There is no dot after the last number, so a tag of the line's
+// own ("v14") is found as well as "v14.2.0"; what else starts the same ("v140.0.0",
+// "v14.10.0") is for Newest to leave out.
+func LinePrefix(t config.TagTemplate, c config.Constraint) string {
+	switch {
+	case c.Raw == "":
+		return t.Prefix()
+	case c.Level == config.PinMinor:
+		return fmt.Sprintf("%s%d.%d", t.Prefix(), c.Major, c.Minor)
+	}
+	return fmt.Sprintf("%s%d", t.Prefix(), c.Major)
+}
+
+// Newest are the stable tags of tags that are one of the spec's templates, newest
+// first (the same version of an earlier form first), and in c's line when c is
+// one (a zero Constraint is none).
 func Newest(tags []string, spec Spec, c config.Constraint) []string {
-	type cand struct{ tag, ver string }
+	type cand struct {
+		tag, ver string
+		form     int
+	}
 	var cands []cand
 	seen := map[string]bool{}
 	for _, tag := range tags {
-		ver, ok := spec.Tag.Parse(tag)
+		ver, form, ok := spec.Match(tag)
 		if !ok || seen[tag] || config.IsPrerelease(ver) || c.Raw != "" && !config.Matches(c, ver) {
 			continue
 		}
 		seen[tag] = true
-		cands = append(cands, cand{tag, ver})
+		cands = append(cands, cand{tag, ver, form})
 	}
-	slices.SortStableFunc(cands, func(a, b cand) int { return config.CompareVersions(b.ver, a.ver) })
+	slices.SortStableFunc(cands, func(a, b cand) int {
+		if d := config.CompareVersions(b.ver, a.ver); d != 0 {
+			return d
+		}
+		return a.form - b.form
+	})
 	out := make([]string, len(cands))
 	for i, cd := range cands {
 		out[i] = cd.tag
@@ -136,9 +195,9 @@ func installable(rel Release, spec Spec) bool {
 	return !rel.IsPrerelease && Usable(rel.TagName, spec)
 }
 
-// Usable says whether tag is one of the spec's template and names no prerelease
+// Usable says whether tag is one of the spec's templates and names no prerelease
 func Usable(tag string, spec Spec) bool {
-	ver, ok := spec.Tag.Parse(tag)
+	ver, _, ok := spec.Match(tag)
 	return ok && !config.IsPrerelease(ver)
 }
 
@@ -166,7 +225,7 @@ func firstRelease(ctx context.Context, f Finder, tags []string) (*Release, error
 // latest is one of them, it has only prereleases, and when it is not, the
 // project tags its releases some other way
 func noneFound(source string, spec Spec, latest string) error {
-	if _, ok := spec.Tag.Parse(latest); ok {
+	if _, _, ok := spec.Match(latest); ok {
 		return fmt.Errorf("%s: %w: only prereleases", source, ErrNoMatch)
 	}
 	return NoTagMatch(source, spec, latest)
@@ -176,7 +235,7 @@ func noneFound(source string, spec Spec, latest string) error {
 // spec's template says: latest is the tag its host calls the latest, and the
 // registry entry that would fit it is suggested.
 func NoTagMatch(source string, spec Spec, latest string) error {
-	msg := fmt.Sprintf("%s: no release tag matches %q", source, spec.Tag.String())
+	msg := fmt.Sprintf("%s: no release tag matches %s", source, spec.Describe())
 	if latest != "" {
 		msg += fmt.Sprintf(" (latest is %q)", latest)
 	}

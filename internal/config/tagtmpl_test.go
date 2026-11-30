@@ -69,3 +69,37 @@ func TestTagTemplate_Parse(t *testing.T) {
 		}
 	}
 }
+
+func TestSpec_TheDefaultIsTwoFormsAndARegistryTagIsOne(t *testing.T) {
+	var def Spec
+	if got := def.Describe(); got != `"v{version}" or "{version}"` {
+		t.Errorf("%s", got)
+	}
+	for tag, want := range map[string]struct {
+		ver  string
+		form int
+		ok   bool
+	}{
+		"v1.2.3":   {"1.2.3", 0, true},
+		"1.2.3":    {"1.2.3", 1, true},
+		"14":       {"14", 1, true},
+		"jq-1.7.1": {},
+		"vnext":    {},
+		"nightly":  {},
+	} {
+		ver, form, ok := def.Match(tag)
+		if ver != want.ver || form != want.form || ok != want.ok {
+			t.Errorf("%s: %q, %d, %v", tag, ver, form, ok)
+		}
+	}
+	one := Spec{Tag: "jq-{version}", Pointer: "p.txt"}
+	if forms := one.Forms(); len(forms) != 1 || forms[0] != one || one.Describe() != `"jq-{version}"` {
+		t.Errorf("%v, %s", one.Forms(), one.Describe())
+	}
+	if _, _, ok := (Spec{Tag: "v{version}"}).Match("1.2.3"); ok {
+		t.Error("an explicit v template does not take a bare tag")
+	}
+	if forms := (Spec{Pointer: "p.txt"}).Forms(); forms[0].Pointer != "p.txt" || forms[1].Pointer != "p.txt" {
+		t.Errorf("%v", forms)
+	}
+}

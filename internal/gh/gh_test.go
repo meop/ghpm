@@ -633,14 +633,80 @@ func TestGetLatestRelease_TagTemplates(t *testing.T) {
 }
 
 func TestGetLatestRelease_NoTagThatMatchesIsSaidClearly(t *testing.T) {
-	s := fakeReleases(t, "16.0.0", "15.0.0")
+	s := fakeReleases(t, "rel-16.0.0", "rel-15.0.0")
 	_, err := GetLatestRelease(context.Background(), src, provider.Spec{})
-	want := `github.com/owner/repo: no release tag matches "v{version}" (latest is "16.0.0"); add a registry entry with tag = "{version}"`
+	want := `github.com/owner/repo: no release tag matches "v{version}" or "{version}" (latest is "rel-16.0.0"); add a registry entry with tag = "rel-{version}"`
 	if err == nil || err.Error() != want {
 		t.Errorf("%v, want %s", err, want)
 	}
 	if count(s, "/releases?") != 0 {
 		t.Errorf("calls %v", s.Calls())
+	}
+}
+
+func TestGetLatestRelease_ABareTagRepoNeedsNoEntry(t *testing.T) {
+	s := fakeReleases(t, "16.0.0", "15.0.0")
+	rel, err := GetLatestRelease(context.Background(), src, provider.Spec{})
+	if err != nil || rel.TagName != "16.0.0" || len(s.Calls()) != 1 {
+		t.Errorf("the host's latest is taken in one request: %+v, %v, %v", rel, err, s.Calls())
+	}
+
+	s = fakeReleases(t, "tool-v1.0.0", "2.1.0", "2.0.0", "1.0.0")
+	s.Latest["owner/repo"] = "tool-v1.0.0"
+	rel, err = GetLatestRelease(context.Background(), src, provider.Spec{})
+	if err != nil || rel.TagName != "2.1.0" {
+		t.Fatalf("another product's latest falls back to the bare tags: %+v, %v", rel, err)
+	}
+	want := []string{"GET /repos/owner/repo/releases/latest", "GET /repos/owner/repo/git/matching-refs/tags/v", "GET /repos/owner/repo/git/matching-refs/tags", "GET /repos/owner/repo/releases/tags/2.1.0"}
+	if fmt.Sprint(s.Calls()) != fmt.Sprint(want) {
+		t.Errorf("the v tags are asked first, then every tag: %v", s.Calls())
+	}
+
+	s = fakeReleases(t, "tool-v1.0.0", "v3.0.0", "2.1.0")
+	s.Latest["owner/repo"] = "tool-v1.0.0"
+	if rel, err := GetLatestRelease(context.Background(), src, provider.Spec{}); err != nil || rel.TagName != "v3.0.0" || len(s.Calls()) != 3 {
+		t.Errorf("a v tag that has a release is preferred, and the bare tags are not asked: %+v, %v, %v", rel, err, s.Calls())
+	}
+}
+
+func TestReleaseFor_ABareTagRepoNeedsNoEntry(t *testing.T) {
+	ctx := context.Background()
+	s := fakeReleases(t, "14.2.0", "14.1.3", "14.1", "14.10.0", "140.0.0", "13.0.0")
+	rel, err := provider.ReleaseFor(ctx, New(), src, "14.2.0", provider.Spec{})
+	if err != nil || rel.TagName != "14.2.0" {
+		t.Fatalf("an exact pin: %+v, %v", rel, err)
+	}
+	if got := s.Calls(); len(got) != 2 || got[0] != "GET /repos/owner/repo/releases/tags/v14.2.0" || got[1] != "GET /repos/owner/repo/releases/tags/14.2.0" {
+		t.Errorf("the v tag is fetched first, then the bare one: %v", got)
+	}
+	rel, err = provider.ReleaseFor(ctx, New(), src, "14", provider.Spec{})
+	if err != nil || rel.TagName != "14.10.0" {
+		t.Fatalf("a range pin: %+v, %v", rel, err)
+	}
+	if rel, err := provider.ReleaseFor(ctx, New(), src, "14.1", provider.Spec{}); err != nil || rel.TagName != "14.1.3" {
+		t.Errorf("a minor pin: %+v, %v", rel, err)
+	}
+	if _, err := provider.ReleaseFor(ctx, New(), src, "99", provider.Spec{}); !errors.Is(err, provider.ErrNoMatch) {
+		t.Errorf("%v", err)
+	}
+	if _, err := provider.ReleaseFor(ctx, New(), src, "9.9.9", provider.Spec{}); !errors.Is(err, provider.ErrNotFound) {
+		t.Errorf("neither form of an exact tag: %v", err)
+	}
+}
+
+func TestFindLatestMatching_AMajorOnlyTagIsInItsLine(t *testing.T) {
+	fakeReleases(t, "v14", "v14.2.0", "v140.0.0", "v14.10.0", "v15.0.0")
+	c, _ := config.ParseConstraint("14")
+	tags, err := matchingTags(context.Background(), repoRef{host: "github.com", owner: "owner", repo: "repo"}, provider.LinePrefix("v{version}", c))
+	if err != nil || len(tags) != 4 {
+		t.Fatalf("%v, %v", tags, err)
+	}
+	if got := provider.Newest(tags, provider.Spec{}, c); fmt.Sprint(got) != "[v14.10.0 v14.2.0 v14]" {
+		t.Errorf("@14 finds v14 and v14.2.0, not v140.0.0: %v", got)
+	}
+	c, _ = config.ParseConstraint("14.2")
+	if got := provider.Newest(tags, provider.Spec{}, c); fmt.Sprint(got) != "[v14.2.0]" {
+		t.Errorf("%v", got)
 	}
 }
 
@@ -673,7 +739,7 @@ func TestFindLatestMatching_QueriesTheLinesPrefix(t *testing.T) {
 	if err != nil || rel.TagName != "v1.10.0" {
 		t.Fatalf("%+v, %v", rel, err)
 	}
-	want := []string{"GET /repos/owner/repo/git/matching-refs/tags/v1.", "GET /repos/owner/repo/releases/tags/v1.10.0"}
+	want := []string{"GET /repos/owner/repo/git/matching-refs/tags/v1", "GET /repos/owner/repo/releases/tags/v1.10.0"}
 	if fmt.Sprint(s.Calls()) != fmt.Sprint(want) {
 		t.Errorf("calls %v, want %v", s.Calls(), want)
 	}
@@ -693,7 +759,7 @@ func TestFindLatestMatching_PrefixedTemplateAndSlashedTag(t *testing.T) {
 	if err != nil || rel.TagName != "@biomejs/biome@2.1.0" {
 		t.Fatalf("%+v, %v", rel, err)
 	}
-	if count(s, "/git/matching-refs/tags/@biomejs/biome@2.") != 1 {
+	if count(s, "/git/matching-refs/tags/@biomejs/biome@2") != 1 {
 		t.Errorf("calls %v", s.Calls())
 	}
 }

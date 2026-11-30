@@ -514,14 +514,14 @@ func TestLatest_AskstheTagsWhenThePermalinkIsNotTheTemplates(t *testing.T) {
 		}
 	})
 	t.Run("a project that tags another way", func(t *testing.T) {
-		s := fake(t, "16.0.0", "15.0.0")
+		s := fake(t, "rel-16.0.0", "rel-15.0.0")
 		_, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{})
-		want := `gitlab.com/group/sub/tool: no release tag matches "v{version}" (latest is "16.0.0"); add a registry entry with tag = "{version}"`
+		want := `gitlab.com/group/sub/tool: no release tag matches "v{version}" or "{version}" (latest is "rel-16.0.0"); add a registry entry with tag = "rel-{version}"`
 		if err == nil || err.Error() != want {
 			t.Errorf("%v, want %s", err, want)
 		}
-		rel, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{Tag: "{version}"})
-		if err != nil || rel.TagName != "16.0.0" {
+		rel, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{Tag: "rel-{version}"})
+		if err != nil || rel.TagName != "rel-16.0.0" {
 			t.Errorf("%+v, %v", rel, err)
 		}
 		if _, lists, _ := asked(s); lists != 0 {
@@ -610,5 +610,24 @@ func TestBatch_FloatingChecksUseThePermalink(t *testing.T) {
 	}
 	if tags, lists, links := asked(s); tags != 0 || lists != 0 || links != 1 {
 		t.Errorf("tags %d, lists %d, permalinks %d, calls %v", tags, lists, links, s.Calls())
+	}
+}
+
+func TestBareTagProjectNeedsNoEntry(t *testing.T) {
+	fake(t, "16.0.0", "14.2.0", "14", "140.0.0", "15.0.0")
+	rel, err := gitlab.New().GetLatestRelease(ctx, src, provider.Spec{})
+	if err != nil || rel.TagName != "16.0.0" {
+		t.Fatalf("%+v, %v", rel, err)
+	}
+	if rel, err := provider.ReleaseFor(ctx, gitlab.New(), src, "14.2.0", provider.Spec{}); err != nil || rel.TagName != "14.2.0" {
+		t.Errorf("an exact pin: %+v, %v", rel, err)
+	}
+	if rel, err := provider.ReleaseFor(ctx, gitlab.New(), src, "14", provider.Spec{}); err != nil || rel.TagName != "14.2.0" {
+		t.Errorf("a range pin: %+v, %v", rel, err)
+	}
+	c, _ := config.ParseConstraint("14")
+	res := gitlab.New().BatchLatestVersions(ctx, []provider.BatchItem{{Key: "k", Source: src, Pin: c}}, "")
+	if res[0].Err != nil || res[0].LatestTag != "14.2.0" {
+		t.Errorf("%+v", res[0])
 	}
 }

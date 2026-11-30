@@ -85,7 +85,7 @@ func TestTemplatizeAll_KeepsNil(t *testing.T) {
 	}
 }
 
-// with nobody to ask, a prompt is its automatic answer, or an error that names what is on offer
+// with nobody to ask, a prompt is answered only where there is no choice, and otherwise is an error that names what is on offer
 func TestUnattended_PromptsNeverWait(t *testing.T) {
 	ui.SetNonInteractive(true)
 	t.Cleanup(func() { ui.SetNonInteractive(false) })
@@ -111,12 +111,14 @@ func TestUnattended_PromptsNeverWait(t *testing.T) {
 	}
 
 	bins := []BinCandidate{{BinName: "uv"}, {BinName: "uvx"}, {BinName: "other"}}
-	sel, err := SelectBins(bins, "uv")
-	if err != nil || len(sel) != 2 {
-		t.Errorf("the bins named for the package are taken: %v, %v", sel, err)
+	if _, err := SelectBins(bins, "uv"); err == nil || !strings.Contains(err.Error(), "uv:") || !strings.Contains(err.Error(), "uv, uvx, other") {
+		t.Errorf("executables are the user's to pick, even ones named for the package: %v", err)
 	}
 	if _, err := SelectBins([]BinCandidate{{BinName: "a"}, {BinName: "b"}}, "tool"); err == nil || !strings.Contains(err.Error(), "a, b") {
-		t.Errorf("none named for the package is a choice: %v", err)
+		t.Errorf("several executables are a choice: %v", err)
+	}
+	if sel, err := SelectBins([]BinCandidate{{BinName: "tool-linux-amd64"}}, "tool"); err != nil || len(sel) != 1 {
+		t.Errorf("the only executable is taken: %v, %v", sel, err)
 	}
 
 	names, err := PromptBinNames([]string{"a"}, []string{"a"}, map[string]string{}, "tool")
@@ -127,7 +129,10 @@ func TestUnattended_PromptsNeverWait(t *testing.T) {
 		t.Error("a name taken by another package needs another name")
 	}
 	fonts := []FontCandidate{{FontName: "A.ttf"}, {FontName: "B.ttf"}}
-	if sel, err := SelectFonts(fonts, "fonts"); err != nil || len(sel) != 2 {
-		t.Errorf("%v, %v", sel, err)
+	if _, err := SelectFonts(fonts, "hack"); err == nil || !strings.Contains(err.Error(), "hack:") || !strings.Contains(err.Error(), "A.ttf, B.ttf") {
+		t.Errorf("several fonts are a choice that names them: %v", err)
+	}
+	if sel, err := SelectFonts(fonts[:1], "hack"); err != nil || len(sel) != 1 {
+		t.Errorf("the only font is taken: %v, %v", sel, err)
 	}
 }

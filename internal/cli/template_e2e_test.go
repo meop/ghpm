@@ -151,18 +151,70 @@ func TestAdd_RegistryTagTemplate(t *testing.T) {
 	}
 }
 
-// a project with no entry is v{version}, and what that finds nothing of is told how to be found
+// a project with no entry has v{version} tags or bare ones; neither needs a registry entry, and what is
+// neither is told how to be found
 func TestAdd_NoRegistryEntryIsTheDefaultTemplate(t *testing.T) {
 	e := installEnv(t)
 	file, body := rawTool("jq", "16.0.0")
-	e.gh.AddRelease("org/bare", fakegh.Release{Tag: "16.0.0", Assets: []fakegh.Asset{{Name: file, Body: body}}})
-	err := runAdd(cmdWithContext(), []string{"org/bare"})
-	if err == nil || installed(t, "bare") {
+	e.gh.AddRelease("org/other", fakegh.Release{Tag: "rel-16.0.0", Assets: []fakegh.Asset{{Name: file, Body: body}}})
+	err := runAdd(cmdWithContext(), []string{"org/other"})
+	if err == nil || installed(t, "other") {
 		t.Fatalf("%v\n%s", err, e.out)
 	}
-	if !strings.Contains(e.out.String(), `no release tag matches "v{version}" (latest is "16.0.0"); add a registry entry with tag = "{version}"`) {
+	if !strings.Contains(e.out.String(), `no release tag matches "v{version}" or "{version}" (latest is "rel-16.0.0"); add a registry entry with tag = "rel-{version}"`) {
 		t.Errorf("%s", e.out)
 	}
+}
+
+// a project that tags its releases bare is installed for the latest, an exact pin and a range pin
+func TestAdd_BareTagsFallBackFromTheV(t *testing.T) {
+	e := installEnv(t)
+	for _, ver := range []string{"14", "150.0.0", "15.1.0", "15.2.0", "16.0.0"} {
+		file, body := rawTool("bare", ver)
+		e.gh.AddRelease("org/bare", fakegh.Release{Tag: ver, Assets: []fakegh.Asset{{Name: file, Body: body}}})
+	}
+	for _, c := range []struct{ arg, key, tag string }{
+		{"org/bare", "bare", "16.0.0"},
+		{"org/bare@15.1.0", "bare@15.1.0", "15.1.0"},
+		{"org/bare@15", "bare@15", "15.2.0"},
+		{"org/bare@14", "bare@14", "14"},
+	} {
+		if err := runAdd(cmdWithContext(), []string{c.arg}); err != nil {
+			t.Fatalf("%s: %v\n%s", c.arg, err, e.out)
+		}
+		m, _ := config.LoadManifest()
+		if got := m.Extracts[c.key]; got.Tag != c.tag {
+			t.Errorf("%s: %+v\n%s", c.arg, got, e.out)
+		}
+	}
+}
+
+// a project whose host latest is v-tagged is one request, and asks for no tags
+func TestAdd_VTagsLatestIsOneRequest(t *testing.T) {
+	e := installEnv(t)
+	file, body := rawTool("vtool", "1.2.0")
+	e.gh.AddRelease("org/vtool", fakegh.Release{Tag: "v1.2.0", Assets: []fakegh.Asset{{Name: file, Body: body}}})
+	if err := runAdd(cmdWithContext(), []string{"org/vtool"}); err != nil {
+		t.Fatalf("%v\n%s", err, e.out)
+	}
+	for _, call := range e.gh.Calls() {
+		if strings.Contains(call, "matching-refs") {
+			t.Errorf("a tag query for a latest the host answers: %v", e.gh.Calls())
+		}
+	}
+	if n := countCalls(e.gh.Calls(), "/releases/latest"); n != 1 {
+		t.Errorf("%d latest requests: %v", n, e.gh.Calls())
+	}
+}
+
+func countCalls(calls []string, part string) int {
+	n := 0
+	for _, c := range calls {
+		if strings.Contains(c, part) {
+			n++
+		}
+	}
+	return n
 }
 
 // with nobody to ask, an add takes the asset it has picked, and fails by naming what it could not choose between

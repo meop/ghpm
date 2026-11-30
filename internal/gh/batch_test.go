@@ -51,14 +51,26 @@ func TestBuildBatchQuery_Pinned(t *testing.T) {
 
 	query := buildBatchQuery(items, aliases, ownerMap)
 
-	if !strings.Contains(query, `refPrefix: "refs/tags/", query: "v14."`) {
-		t.Error("expected the template's prefix and the major in the refs query")
+	if !strings.Contains(query, `refPrefix: "refs/tags/", query: "v14",`) {
+		t.Error("expected the v form's prefix and the major, with no dot, in the refs query")
 	}
-	if strings.Count(query, "refs(") != 1 {
-		t.Errorf("one refs query, not a v-prefixed and a bare one: %s", query)
+	if !strings.Contains(query, `refPrefix: "refs/tags/", query: "14",`) {
+		t.Error("expected the bare form's major in the refs query")
+	}
+	if strings.Count(query, "refs(") != 2 {
+		t.Errorf("the default is two refs queries, a v-prefixed and a bare one: %s", query)
 	}
 	if strings.Contains(query, "latestRelease") {
 		t.Error("a pin reads no latest release: the template says which tags are its own")
+	}
+}
+
+func TestBuildBatchQuery_PinnedExplicitTemplateIsOneQuery(t *testing.T) {
+	c, _ := config.ParseConstraint("14")
+	items := []BatchItem{{Key: "rg@14", Source: "github.com/BurntSushi/ripgrep", Pin: c, Spec: provider.Spec{Tag: "{version}"}}}
+	query := buildBatchQuery(items, []string{"r0"}, map[string][2]string{"r0": {"BurntSushi", "ripgrep"}})
+	if strings.Count(query, "refs(") != 1 || !strings.Contains(query, `query: "14",`) {
+		t.Errorf("an explicit template asks once: %s", query)
 	}
 }
 
@@ -78,7 +90,7 @@ func TestBuildBatchQuery_PinnedMinor(t *testing.T) {
 
 	query := buildBatchQuery(items, aliases, ownerMap)
 
-	for _, want := range []string{`query: "v0.70."`, `query: "jq-1.7."`, `query: "@biomejs/biome@2."`} {
+	for _, want := range []string{`query: "v0.70",`, `query: "0.70",`, `query: "jq-1.7",`, `query: "@biomejs/biome@2",`} {
 		if !strings.Contains(query, want) {
 			t.Errorf("expected %s in %s", want, query)
 		}
@@ -131,9 +143,37 @@ func TestExtractTag_Floating(t *testing.T) {
 	}
 }
 
+func TestExtractTag_FloatingBareIsTheDefaults(t *testing.T) {
+	tag, err := extractTag(refsOf(t, `{"latestRelease":{"tagName":"16.0.0"}}`), item("", ""))
+	if err != nil || tag != "16.0.0" {
+		t.Errorf("%q, %v", tag, err)
+	}
+}
+
+func TestExtractTag_PinPrefersTheVForm(t *testing.T) {
+	both := `{"tagRefs":{"nodes":[{"name":"v14"},{"name":"v14.2.0"},{"name":"v140.0.0"}]},"bareTagRefs":{"nodes":[{"name":"14.9.0"}]}}`
+	if tag, err := extractTag(refsOf(t, both), item("14", "")); err != nil || tag != "v14.2.0" {
+		t.Errorf("%q, %v", tag, err)
+	}
+	onlyV := `{"tagRefs":{"nodes":[{"name":"v14"},{"name":"v140.0.0"}]},"bareTagRefs":{"nodes":[]}}`
+	if tag, err := extractTag(refsOf(t, onlyV), item("14", "")); err != nil || tag != "v14" {
+		t.Errorf("a major-only tag is in its line: %q, %v", tag, err)
+	}
+	bare := `{"tagRefs":{"nodes":[]},"bareTagRefs":{"nodes":[{"name":"14.1"},{"name":"14.3.0"},{"name":"140.0.0"}]}}`
+	if tag, err := extractTag(refsOf(t, bare), item("14", "")); err != nil || tag != "14.3.0" {
+		t.Errorf("no v tag falls to the bare form: %q, %v", tag, err)
+	}
+	if _, err := extractTag(refsOf(t, `{"tagRefs":{"nodes":[]},"bareTagRefs":{"nodes":[]}}`), item("14", "")); !errors.Is(err, provider.ErrNoMatch) {
+		t.Errorf("%v", err)
+	}
+}
+
 func TestExtractTag_FloatingOfAnotherTemplateNeedsTags(t *testing.T) {
-	if _, err := extractTag(refsOf(t, `{"latestRelease":{"tagName":"16.0.0"}}`), item("", "")); !errors.Is(err, errNeedTags) {
+	if _, err := extractTag(refsOf(t, `{"latestRelease":{"tagName":"nightly"}}`), item("", "")); !errors.Is(err, errNeedTags) {
 		t.Errorf("a latest that is not one of the template's: %v", err)
+	}
+	if _, err := extractTag(refsOf(t, `{"latestRelease":{"tagName":"16.0.0"}}`), item("", "v{version}")); !errors.Is(err, errNeedTags) {
+		t.Errorf("a bare latest is not an explicit v template's: %v", err)
 	}
 	if _, err := extractTag(refsOf(t, `{"latestRelease":{"tagName":"v2.0.0-rc.1"}}`), item("", "")); !errors.Is(err, errNeedTags) {
 		t.Errorf("a latest that names a prerelease: %v", err)
@@ -198,12 +238,12 @@ func TestExtractTag_NoLatestRelease(t *testing.T) {
 func TestBatch_GraphQLLatestThatIsNotTheTemplatesAsksTheTags(t *testing.T) {
 	s := fakeAPI(t)
 	s.GraphQL = func(string) (int, string) {
-		return 200, `{"data":{"r0":{"latestRelease":{"tagName":"dua-core-v3.3.0"}},"r1":{"latestRelease":{"tagName":"16.0.0"}}}}`
+		return 200, `{"data":{"r0":{"latestRelease":{"tagName":"dua-core-v3.3.0"}},"r1":{"latestRelease":{"tagName":"rel-16.0.0"}}}}`
 	}
 	s.AddRelease("o/dua", fakegh.Release{Tag: "v2.43.0"})
 	s.AddRelease("o/dua", fakegh.Release{Tag: "v2.9.0"})
 	s.AddRelease("o/dua", fakegh.Release{Tag: "dua-core-v3.3.0"})
-	s.AddRelease("o/plain", fakegh.Release{Tag: "16.0.0"})
+	s.AddRelease("o/plain", fakegh.Release{Tag: "rel-16.0.0"})
 	res := BatchLatestVersions(context.Background(), []BatchItem{
 		{Key: "dua", Source: "github.com/o/dua"},
 		{Key: "plain", Source: "github.com/o/plain"},
@@ -211,7 +251,7 @@ func TestBatch_GraphQLLatestThatIsNotTheTemplatesAsksTheTags(t *testing.T) {
 	if res[0].Err != nil || res[0].LatestTag != "v2.43.0" {
 		t.Errorf("%+v", res[0])
 	}
-	if res[1].Err == nil || !strings.Contains(res[1].Err.Error(), `tag = "{version}"`) {
+	if res[1].Err == nil || !strings.Contains(res[1].Err.Error(), `tag = "rel-{version}"`) || !strings.Contains(res[1].Err.Error(), `"v{version}" or "{version}"`) {
 		t.Errorf("the tags that fit nothing say what entry would: %+v", res[1])
 	}
 }

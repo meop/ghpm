@@ -7,10 +7,11 @@ import (
 	"github.com/meop/golie/ui"
 )
 
-// Unattended says nobody is there to answer a prompt: no terminal, --non-interactive,
-// or --yes. A prompt that is asked while it is true takes its automatic answer, and
-// fails, naming what it would have asked about, where it has none. The commands set
-// it; by default it is whether there is a terminal.
+// Unattended says nobody is there to answer a prompt: no terminal, or
+// --non-interactive. --yes is not: it only answers confirmations. A prompt that
+// is asked while it is true takes its automatic answer where there is no choice,
+// and otherwise fails, naming what it would have asked about. By default it is
+// whether there is a terminal.
 var Unattended = func() bool { return !ui.Interactive() }
 
 // noChoice is the error for a choice that needs someone to make it

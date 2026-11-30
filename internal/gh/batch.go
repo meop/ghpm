@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/meop/gitbin/internal/config"
 	"github.com/meop/gitbin/internal/ghapi"
 	"github.com/meop/gitbin/internal/httpc"
 	"github.com/meop/gitbin/internal/parallel"
@@ -42,11 +41,27 @@ type releaseField struct {
 	LatestRelease *struct {
 		TagName string `json:"tagName"`
 	} `json:"latestRelease"`
-	Refs *struct {
-		Nodes []struct {
-			Name string `json:"name"`
-		} `json:"nodes"`
-	} `json:"tagRefs"`
+	// Refs are the tags of the pin's line under the spec's first form, BareRefs
+	// under its second, when it has one
+	Refs     *refNodes `json:"tagRefs"`
+	BareRefs *refNodes `json:"bareTagRefs"`
+}
+
+type refNodes struct {
+	Nodes []struct {
+		Name string `json:"name"`
+	} `json:"nodes"`
+}
+
+func (n *refNodes) names() []string {
+	if n == nil {
+		return nil
+	}
+	tags := make([]string, len(n.Nodes))
+	for i, node := range n.Nodes {
+		tags[i] = node.Name
+	}
+	return tags
 }
 
 // restWorkers bounds the REST update checks made at once
@@ -122,15 +137,7 @@ func restLatest(ctx context.Context, item BatchItem) BatchResult {
 
 // pinnedTag is the newest stable tag in the item's pin's line, by a tag query
 func pinnedTag(ctx context.Context, r repoRef, item BatchItem) (string, error) {
-	tags, err := matchingTags(ctx, r, provider.LinePrefix(item.Spec, item.Pin))
-	if err != nil {
-		return "", err
-	}
-	tag, ok := provider.NewestTag(tags, item.Spec, item.Pin)
-	if !ok {
-		return "", fmt.Errorf("%s: %w matching %q", item.Source, provider.ErrNoMatch, item.Pin.Raw)
-	}
-	return tag, nil
+	return provider.PinnedTag(ctx, item.Source, item.Spec, item.Pin, finder{r})
 }
 
 func executeBatch(ctx context.Context, items []BatchItem, cacheTTL string) []BatchResult {
@@ -219,7 +226,10 @@ func buildBatchQuery(items []BatchItem, aliases []string, ownerMap map[string][2
 		pair := ownerMap[aliases[i]]
 		fmt.Fprintf(&b, "  %s: repository(owner: %q, name: %q) {\n", aliases[i], pair[0], pair[1])
 		if item.Pin.Raw != "" {
-			fmt.Fprintf(&b, "    tagRefs: refs(refPrefix: \"refs/tags/\", query: %q, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}, first: 100) { nodes { name } }\n", provider.LinePrefix(item.Spec, item.Pin))
+			for j, form := range item.Spec.Forms() {
+				alias := [...]string{"tagRefs", "bareTagRefs"}[j]
+				fmt.Fprintf(&b, "    %s: refs(refPrefix: \"refs/tags/\", query: %q, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}, first: 100) { nodes { name } }\n", alias, provider.LinePrefix(form.Tag, item.Pin))
+			}
 		} else {
 			b.WriteString("    latestRelease { tagName }\n")
 		}
@@ -248,14 +258,14 @@ func extractTag(rf releaseField, item BatchItem) (string, error) {
 		}
 		return rf.LatestRelease.TagName, nil
 	}
-	var tags []string
-	if rf.Refs != nil {
-		for _, n := range rf.Refs.Nodes {
-			tags = append(tags, n.Name)
+	for i, form := range item.Spec.Forms() {
+		refs := rf.Refs
+		if i == 1 {
+			refs = rf.BareRefs
 		}
-	}
-	if tag, ok := provider.NewestTag(tags, item.Spec, item.Pin); ok {
-		return tag, nil
+		if tag, ok := provider.NewestTag(refs.names(), form, item.Pin); ok {
+			return tag, nil
+		}
 	}
 	return "", fmt.Errorf("%s: %w matching %q", item.Source, provider.ErrNoMatch, item.Pin.Raw)
 }
@@ -267,12 +277,5 @@ func tagsLatest(ctx context.Context, item BatchItem, latest string) (string, err
 	if err != nil {
 		return "", err
 	}
-	tags, err := matchingTags(ctx, r, item.Spec.Tag.Prefix())
-	if err != nil {
-		return "", err
-	}
-	if tag, ok := provider.NewestTag(tags, item.Spec, config.Constraint{}); ok {
-		return tag, nil
-	}
-	return "", provider.NoTagMatch(item.Source, item.Spec, latest)
+	return provider.LatestTagByTags(ctx, item.Source, item.Spec, finder{r}, latest)
 }

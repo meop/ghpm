@@ -191,7 +191,26 @@ func releaseFor(ctx context.Context, p Provider, source, ver string, spec Spec) 
 		return Release{}, err
 	}
 	if c.Level == config.PinExact {
-		return p.GetReleaseByTag(ctx, source, spec.Tag.Format(c.Raw))
+		return exactRelease(ctx, p, source, c.Raw, spec)
 	}
 	return p.FindLatestMatching(ctx, source, c, spec)
+}
+
+// exactRelease is the release of an exact version by the tag a form of the spec
+// makes of it, the first form that has one: "v1.2.3", then for the default "1.2.3"
+func exactRelease(ctx context.Context, p Provider, source, ver string, spec Spec) (Release, error) {
+	var first error
+	for _, form := range spec.Forms() {
+		rel, err := p.GetReleaseByTag(ctx, source, form.Tag.Format(ver))
+		if err == nil {
+			return rel, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return Release{}, err
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return Release{}, first
 }
