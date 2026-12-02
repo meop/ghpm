@@ -57,10 +57,6 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - name: Markdown format check
         uses: dprint/check@v2.6
-      - name: Lint
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: latest
 
   test:
     name: Test (${{ matrix.os }})
@@ -76,6 +72,10 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: stable
+      - name: Lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
       - name: Test
         run: go test ./...
 
